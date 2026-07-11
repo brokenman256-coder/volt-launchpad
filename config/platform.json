@@ -1,0 +1,40 @@
+{
+  "brand": {
+    "name": "VOLT",
+    "tagline": "Where memes become markets",
+    "logoEmoji": "⚡",
+    "primaryColor": "#a78bfa",
+    "accentColor": "#22d3ee",
+    "domain": "volt-launchpad.vercel.app"
+  },
+  "fees": {
+    "tradeFeeBps": 100,
+    "creationFeeSol": 0.02,
+    "feeRecipient": "ApuMe4AJTv7B7rLord3pxjGAAhmeuwR9ttaQVkJShUuh"
+  },
+  "bondingCurve": {
+    "virtualSolReserves": 30,
+    "virtualTokenReserves": 1073000000,
+    "realTokenReserves": 793100000,
+    "tokenTotalSupply": 1000000000,
+    "graduationMarketCapUsd": 69000
+  },
+  "network": {
+    "cluster": "devnet",
+    "rpcUrl": "https://api.devnet.solana.com",
+    "programId": "VOLT1111111111111111111111111111111111111"
+  },
+  "features": {
+    "enableComments": true,
+    "enableLiveChat": true,
+    "requireAgeVerification": true,
+    "maintenanceMode": false,
+    "enableBots": true,
+    "enableReferrals": true,
+    "enableAiInsights": true
+  },
+  "admin": {
+    "password": "changeme",
+    "moderationEnabled": true
+  }
+}
