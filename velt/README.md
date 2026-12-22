@@ -1,0 +1,45 @@
+# Velt
+
+A self-hosted short-video social platform. No packages to install: it uses only Node's built-ins (Node 22.13+ or 24).
+
+## Start (Windows)
+
+    node server.js
+
+or double-click `start.bat`. Open <http://localhost:3000>. On first launch you create the admin account there.
+Setup only works from the computer running Velt, so nobody on your network can claim it first.
+
+Phones on the same Wi-Fi use the "Your network" address the server prints (allow Node in the Windows Firewall prompt).
+That connection is plain HTTP, so use it on a network you trust.
+
+## Putting it on the internet
+
+Use HTTPS in front of it, for example a Cloudflare Tunnel, and tell Velt to read the visitor's real IP:
+
+    set VELT_TRUST_PROXY=1
+    node server.js
+
+Without that setting every visitor looks like one address and the security bot bans real people.
+Only set it when all traffic comes through your proxy (also set `HOST=127.0.0.1`), otherwise visitors can fake their IP.
+
+Other settings by environment variable: `PORT` (3000), `HOST` (0.0.0.0), `VELT_DATA` (`./data`).
+
+## Where things are
+
+| | |
+|---|---|
+| Admin dashboard | `/admin` (admins only) |
+| Database, videos, backups | `data/` (not in git) |
+| Restoring | [RESTORE.md](RESTORE.md) |
+| Cloudflare | Admin → Cloudflare. Stream token, or R2 keys plus the CORS policy shown on that page |
+| Tests | `node test/e2e.js` (throwaway data folder; ffmpeg optional) |
+
+## How the rules work
+
+- **Money** is integer cents in an append-only ledger; balances are sums of rows. Velt never sends crypto: you pay from your own wallet and paste the transaction hash. The payout fee comes out of the requested amount.
+- **Views** count once per signed-in user per video per UTC day, never your own. The earn rate in force at the time of the view applies.
+- **Counts** are the rows from accounts that are not banned, plus logged admin adjustments.
+- **Security bot** thresholds are in Admin → Settings. It never bans an admin account (that could lock you out).
+  Five wrong passwords lock the account that was tried, so someone who knows a username can lock it; you can unban from Admin → Security.
+- **Deleted and removed videos** disappear from the site but the file stays in `data/media/`, so a review can restore it.
+- **Video formats:** uploads are checked by content, not file name. Without Cloudflare Stream there is no transcoding, so an iPhone HEVC `.mov` may not play in some browsers.

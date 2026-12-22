@@ -1,0 +1,12 @@
+{
+  "name": "velt",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Velt: a self-hosted short-video social platform",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/e2e.js"
+  }
+}

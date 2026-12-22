@@ -1,0 +1,435 @@
+// Starts a real server on a throwaway data folder and runs the acceptance checks over HTTP.
+// Usage: node test/e2e.js
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'velt-e2e-'));
+const PORT = 3900 + Math.floor(Math.random() * 90);
+const BASE = `http://127.0.0.1:${PORT}`;
+
+/* A stand-in for Cloudflare Stream so the upload hand-off can be exercised without an account. */
+let cfAuth = null;
+const mock = http.createServer((req, res) => {
+  cfAuth = req.headers.authorization || cfAuth;
+  const send = (result) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ success: true, result })); };
+  req.resume();
+  if (req.url.endsWith('/direct_upload')) return send({ uid: 'mockuid', uploadURL: 'https://upload.example/mockuid' });
+  if (req.url.endsWith('/downloads')) return send({ default: { status: 'ready', url: 'https://cdn.example/mockuid/downloads/default.mp4' } });
+  if (req.url.includes('/stream/mockuid')) return send({ readyToStream: true, status: { state: 'ready' } });
+  send([]);
+});
+await new Promise((ok) => mock.listen(0, '127.0.0.1', ok));
+
+const server = spawn(process.execPath, ['server.js'], {
+  cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, VELT_DATA: DATA, PORT: String(PORT), HOST: '127.0.0.1', VELT_TRUST_PROXY: '1', VELT_CF_API_BASE: `http://127.0.0.1:${mock.address().port}` },
+});
+let serverLog = '';
+server.stdout.on('data', (d) => { serverLog += d; });
+server.stderr.on('data', (d) => { serverLog += d; });
+
+let passed = 0, failed = 0;
+const check = (name, ok, info) => {
+  if (ok) { passed++; console.log(`  PASS  ${name}`); } else { failed++; console.log(`  FAIL  ${name}`, info === undefined ? '' : JSON.stringify(info).slice(0, 400)); }
+};
+const section = (name) => console.log(`\n${name}`);
+
+/** A browser stand-in: keeps its cookie and sends its own IP through the trusted-proxy header. */
+function client(ip) {
+  let cookie = '';
+  const call = async (method, url, body, headers = {}) => {
+    const h = { 'X-Velt': '1', ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers };
+    let payload = body;
+    if (body !== undefined && !Buffer.isBuffer(body)) { payload = JSON.stringify(body); h['Content-Type'] = 'application/json'; }
+    const res = await fetch(BASE + url, { method, headers: h, body: payload });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0].endsWith('=') ? '' : set.split(';')[0];
+    const buf = Buffer.from(await res.arrayBuffer());
+    let data = null;
+    try { data = JSON.parse(buf.toString()); } catch {}
+    return { status: res.status, data, buf, headers: res.headers };
+  };
+  return { call, get: (u, h) => call('GET', u, undefined, h), post: (u, b = {}) => call('POST', u, b), put: (u, b) => call('PUT', u, b), patch: (u, b) => call('PATCH', u, b), del: (u) => call('DELETE', u), cookie: () => cookie };
+}
+
+function makeVideo(file, args) {
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=180x320:rate=15', ...args, file]);
+  return fs.readFileSync(file);
+}
+
+/** Smallest well-formed MP4 header with a given length, used when ffmpeg is not installed. */
+function syntheticMp4(seconds) {
+  const box = (type, ...parts) => { const body = Buffer.concat(parts); const h = Buffer.alloc(8); h.writeUInt32BE(body.length + 8); h.write(type, 4, 'latin1'); return Buffer.concat([h, body]); };
+  const u32 = (...n) => { const b = Buffer.alloc(n.length * 4); n.forEach((v, i) => b.writeUInt32BE(v >>> 0, i * 4)); return b; };
+  return Buffer.concat([
+    box('ftyp', Buffer.from('isom'), u32(512), Buffer.from('isommp41')),
+    box('moov', box('mvhd', u32(0, 0, 0, 1000, seconds * 1000), Buffer.alloc(80)),
+      box('trak', box('tkhd', u32(0, 0, 0, 1), Buffer.alloc(68)),
+        box('mdia', box('mdhd', u32(0, 0, 0, 1000, seconds * 1000, 0)), box('hdlr', u32(0, 0), Buffer.from('vide'), Buffer.alloc(13))))),
+    box('mdat', Buffer.alloc(64)),
+  ]);
+}
+
+async function upload(c, name, bytes, extra = {}) {
+  const made = await c.post('/api/uploads', { caption: extra.caption ?? name, isAi: extra.isAi, size: bytes.length, filename: name });
+  if (made.status !== 200) return made;
+  return c.put(`/api/uploads/${made.data.id}/file`, bytes);
+}
+
+async function main() {
+  for (let i = 0; ; i++) {
+    try { await fetch(BASE + '/api/bootstrap'); break; } catch { if (i > 80) throw new Error('server did not start\n' + serverLog); await new Promise((ok) => setTimeout(ok, 100)); }
+  }
+  let video;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velt-vid-'));
+  let ffmpeg = true;
+  try { video = makeVideo(path.join(tmp, 'a.mp4'), ['-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']); } catch { ffmpeg = false; video = syntheticMp4(3); }
+
+  const admin = client(null);                 // local computer
+  const anon = client('10.9.9.9');
+  const alice = client('10.0.0.1'), bob = client('10.0.0.2'), carol = client('10.0.0.3');
+  const reg = (c, username) => c.post('/api/register', { username, password: 'password-123', displayName: username });
+
+  section('1. Setup creates the admin, then a normal user registers');
+  check('bootstrap says setup is needed', (await anon.get('/api/bootstrap')).data.needsSetup === true);
+  check('setup from another machine is refused', (await anon.post('/api/setup', { username: 'evil', password: 'password-123' })).status === 403);
+  check('admin created on first launch', (await admin.post('/api/setup', { username: 'owner', password: 'owner-password-1' })).status === 200);
+  check('second setup refused', (await client(null).post('/api/setup', { username: 'owner2', password: 'password-123' })).status === 409);
+  check('normal user registers', (await reg(alice, 'alice')).status === 200);
+  await reg(bob, 'bob');
+  await reg(carol, 'carol');
+  const me = (await alice.get('/api/bootstrap')).data.me;
+  check('alice is a normal user', me.role === 'user');
+  const login = await client('10.0.0.1').post('/api/login', { username: 'alice', password: 'password-123' });
+  const setCookie = login.headers.get('set-cookie');
+  check('session cookie is HttpOnly and SameSite', /HttpOnly/.test(setCookie) && /SameSite=Strict/.test(setCookie), setCookie);
+  const db = new DatabaseSync(path.join(DATA, 'app.db'));
+  const q = (sql, ...p) => db.prepare(sql).get(...p);
+  check('password stored as scrypt hash', q("SELECT pass_hash h FROM users WHERE username='alice'").h.startsWith('scrypt$'));
+
+  section('2. Upload a small video and see it in the feed');
+  const up = await upload(alice, 'clip.mp4', video, { caption: '<img src=x onerror=alert(1)> hello', isAi: true });
+  check('upload accepted', up.status === 200, up.data);
+  const vid = up.data.id;
+  check('no Cloudflare configured: stays local without error', up.data.cloudflare === null);
+  let feed = (await anon.get('/api/feed')).data.videos;
+  check('video is in the feed with the AI label', feed[0]?.id === vid && feed[0].ai === true, feed);
+  check('caption is stored as plain text', feed[0]?.caption.startsWith('<img'));
+  const file = await anon.get(`/media/video/${vid}`, { Range: 'bytes=0-9' });
+  check('local playback supports range requests', file.status === 206 && file.buf.length === 10);
+  check('local copy saved under data/media', fs.existsSync(path.join(DATA, 'media', 'videos', `${vid}.mp4`)));
+  check('non-video bytes rejected', (await upload(alice, 'fake.mp4', Buffer.from('this is not a video at all, just text padding'))).status === 415);
+  check('wrong file type rejected', (await upload(alice, 'x.exe', video)).status === 415);
+  check('oversized upload rejected', (await alice.post('/api/uploads', { size: 101 * 1024 * 1024, filename: 'big.mp4' })).status === 413);
+  const long = ffmpeg ? makeVideo(path.join(tmp, 'long.mp4'), ['-t', '200', '-r', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']) : syntheticMp4(200);
+  check('video over 3 minutes rejected', (await upload(alice, 'long.mp4', long)).status === 400);
+  if (ffmpeg) {
+    const webm = makeVideo(path.join(tmp, 'a.webm'), ['-t', '2', '-c:v', 'libvpx']);
+    const mov = makeVideo(path.join(tmp, 'a.mov'), ['-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+    const frag = makeVideo(path.join(tmp, 'f.mp4'), ['-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', 'frag_keyframe+empty_moov']);
+    check('webm accepted', (await upload(alice, 'a.webm', webm)).status === 200);
+    check('mov accepted', (await upload(alice, 'a.mov', mov)).status === 200);
+    check('fragmented mp4 (phone recorder style) accepted', (await upload(alice, 'f.mp4', frag)).status === 200);
+  }
+
+  section('3. Like, comment, follow');
+  check('bob likes', (await bob.put(`/api/videos/${vid}/reaction`, { kind: 'like' })).data.likes === 1);
+  const com = await bob.post(`/api/videos/${vid}/comments`, { body: 'great clip' });
+  check('bob comments', com.status === 200 && com.data.comments === 1);
+  check('bob follows alice', (await bob.post('/api/users/alice/follow')).data.followers === 1);
+  check('a stranger cannot delete the comment', (await carol.del(`/api/comments/${com.data.comment.id}`)).status === 403);
+  const c2 = await carol.post(`/api/videos/${vid}/comments`, { body: 'temporary' });
+  check('comment owner can delete', (await carol.del(`/api/comments/${c2.data.comment.id}`)).status === 200);
+  const notes = (await alice.get('/api/notifications')).data.notifications.map((n) => n.type);
+  check('alice is notified of like, comment, follow', ['like', 'comment', 'follow'].every((t) => notes.includes(t)), notes);
+  check('search finds people and videos', (await bob.get('/api/search?q=ali')).data.users.length === 1 && (await bob.get('/api/search?q=hello')).data.videos.length === 1);
+
+  section('4. Direct messages');
+  const live = new AbortController();
+  const stream = await fetch(BASE + '/api/events', { headers: { Cookie: alice.cookie() }, signal: live.signal });
+  const reader = stream.body.getReader();
+  let pushed = '';
+  const pump = (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; pushed += Buffer.from(value); } } catch {} })();
+  check('bob sends a message', (await bob.post('/api/chats/alice', { body: 'hey alice' })).status === 200);
+  await new Promise((ok) => setTimeout(ok, 200));
+  check('message is pushed to alice without reload', pushed.includes('event: message') && pushed.includes('hey alice'));
+  live.abort(); await pump;
+  const inbox = (await alice.get('/api/chats')).data.chats;
+  check('inbox shows latest message and unread 1', inbox[0]?.last.body === 'hey alice' && inbox[0].unread === 1, inbox);
+  check('alice reads it', (await alice.get('/api/chats/bob')).data.messages.at(-1).body === 'hey alice');
+  check('unread count clears', (await alice.get('/api/chats')).data.chats[0].unread === 0);
+  check('third person sees none of it', (await carol.get('/api/chats/bob')).data.messages.length === 0);
+
+  section('5. Tips and ledgers');
+  const users = async () => Object.fromEntries((await admin.get('/api/admin/users')).data.users.map((u) => [u.username, u]));
+  const ids = Object.fromEntries(Object.values(await users()).map((u) => [u.username, u.id]));
+  check('admin credits bob $50 with a reason', (await admin.post(`/api/admin/users/${ids.bob}/wallet`, { direction: 'credit', amount: '50', reason: 'test funds' })).data.available === 5000);
+  check('adjustment without a reason refused', (await admin.post(`/api/admin/users/${ids.bob}/wallet`, { direction: 'credit', amount: '1' })).status === 400);
+  check('bob tips alice $12.34', (await bob.post('/api/wallet/tip', { to: 'alice', amount: '12.34' })).data.available === 3766);
+  const aw = (await alice.get('/api/wallet')).data, bw = (await bob.get('/api/wallet')).data;
+  check('receiver ledger +1234', aw.available === 1234 && aw.ledger.some((l) => l.reason === 'tip_received' && l.amount === 1234));
+  check('sender ledger -1234', bw.ledger.some((l) => l.reason === 'tip_sent' && l.amount === -1234));
+  const rows = q('SELECT COUNT(*) n FROM ledger').n;
+  const over = await bob.post('/api/wallet/tip', { to: 'alice', amount: '1000' });
+  check('overdraft refused and nothing changes', over.status === 402 && q('SELECT COUNT(*) n FROM ledger').n === rows && (await bob.get('/api/wallet')).data.available === 3766);
+  check('negative and float-style amounts refused', (await bob.post('/api/wallet/tip', { to: 'alice', amount: '-5' })).status === 400 && (await bob.post('/api/wallet/tip', { to: 'alice', amount: '1.005' })).status === 400);
+  let immutable = false;
+  try { db.exec('UPDATE ledger SET amount_cents=999999'); } catch { try { db.exec('DELETE FROM ledger'); } catch { immutable = true; } }
+  check('ledger rows cannot be edited or deleted', immutable);
+
+  section('6. USDT payouts');
+  await admin.post(`/api/admin/users/${ids.alice}/wallet`, { direction: 'credit', amount: '87.66', reason: 'test funds' });
+  const trc = 'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8', erc = '0x52908400098527886E0F7030069857D2E4169EE7';
+  check('bad TRC-20 address refused', (await alice.post('/api/wallet/payout', { amount: '20', network: 'TRC-20', address: erc })).status === 400);
+  check('bad ERC-20 address refused', (await alice.post('/api/wallet/payout', { amount: '20', network: 'ERC-20', address: '0x123' })).status === 400);
+  check('below minimum refused', (await alice.post('/api/wallet/payout', { amount: '5', network: 'TRC-20', address: trc })).status === 400);
+  const p1 = await alice.post('/api/wallet/payout', { amount: '30', network: 'TRC-20', address: trc });
+  check('request locks funds', p1.data.available === 7000 && p1.data.locked === 3000, p1.data);
+  const p2 = (await alice.post('/api/wallet/payout', { amount: '40', network: 'ERC-20', address: erc })).data;
+  check('second request locks more', p2.available === 3000 && p2.locked === 7000, p2);
+  check('reject needs a reason', (await admin.post(`/api/admin/payouts/${p1.data.id}/reject`)).status === 400);
+  await admin.post(`/api/admin/payouts/${p1.data.id}/reject`, { reason: 'wrong network' });
+  let w = (await alice.get('/api/wallet')).data;
+  check('rejection refunds and stores the reason', w.available === 6000 && w.locked === 4000 && w.payouts.find((p) => p.id === p1.data.id).reason === 'wrong network', w);
+  check('cannot mark sent before approval', (await admin.post(`/api/admin/payouts/${p2.id}/sent`, { txHash: '0x' + 'a'.repeat(64) })).status === 409);
+  await admin.post(`/api/admin/payouts/${p2.id}/approve`);
+  check('cannot mark sent without a hash', (await admin.post(`/api/admin/payouts/${p2.id}/sent`, {})).status === 400);
+  check('cannot mark sent with a junk hash', (await admin.post(`/api/admin/payouts/${p2.id}/sent`, { txHash: 'abc' })).status === 400);
+  check('marked sent with a hash', (await admin.post(`/api/admin/payouts/${p2.id}/sent`, { txHash: '0x' + 'a'.repeat(64) })).data.status === 'sent');
+  w = (await alice.get('/api/wallet')).data;
+  check('locked funds leave the wallet once', w.available === 6000 && w.locked === 0 && w.payouts.find((p) => p.id === p2.id).txHash.startsWith('0xaaa'), w);
+  check('a sent payout cannot be rejected', (await admin.post(`/api/admin/payouts/${p2.id}/reject`, { reason: 'x' })).status === 409);
+
+  section('7. Admin controls and the editable bot');
+  const dave = client('10.0.0.4');
+  await reg(dave, 'dave');
+  const davesVideo = (await upload(dave, 'd.mp4', video, { caption: 'daves' })).data.id;
+  const daveId = (await users()).dave.id;
+  check('admin bans a user', (await admin.post(`/api/admin/users/${daveId}/ban`, { reason: 'test ban' })).status === 200);
+  check('banned session is ended', (await dave.get('/api/wallet')).status === 401);
+  check('banned user videos are hidden', !(await anon.get('/api/feed')).data.videos.some((v) => v.id === davesVideo) && (await anon.get(`/media/video/${davesVideo}`)).status === 404);
+  const back = await dave.post('/api/login', { username: 'dave', password: 'password-123' });
+  check('banned login only opens the review screen', back.data.banned === true && (await dave.get('/api/wallet')).status === 403 && (await dave.get('/api/feed')).status === 403 && (await dave.get('/api/cases')).status === 200);
+  await admin.post(`/api/admin/users/${daveId}/unban`, {});
+  check('admin unbans', (await anon.get('/api/feed')).data.videos.some((v) => v.id === davesVideo));
+  check('admin hides a video', (await admin.post(`/api/admin/videos/${davesVideo}/hide`, { reason: 'test hide' })).status === 200 && !(await anon.get('/api/feed')).data.videos.some((v) => v.id === davesVideo));
+  await admin.post(`/api/admin/videos/${davesVideo}/restore`);
+  await admin.post(`/api/admin/videos/${vid}/feature`, { featured: true });
+  check('featured video leads the feed', (await anon.get('/api/feed')).data.videos[0].id === vid);
+  const botEdit = await admin.put('/api/bot', { displayName: 'Velt Helper', bio: 'here to help', enabled: true, replies: [{ keyword: 'price', response: 'Velt is free to use.' }] });
+  check('admin edits the bot', botEdit.data.bot.displayName === 'Velt Helper', botEdit.data);
+  await carol.post(`/api/chats/${botEdit.data.bot.username}`, { body: 'what is the PRICE?' });
+  check('bot answers a keyword', (await carol.get(`/api/chats/${botEdit.data.bot.username}`)).data.messages.at(-1).body === 'Velt is free to use.');
+  check('bot renames a user on admin order', (await admin.post('/api/bot/order', { username: 'carol', newUsername: 'caroline' })).data.user?.username === 'caroline');
+  const audit = (await admin.get('/api/admin/audit')).data.entries;
+  const has = (action) => audit.some((a) => a.action === action && a.admin === 'owner');
+  check('audit log has ban, hide, bot edit, bot rename with the ordering admin', ['ban_user', 'hide_video', 'bot_edit', 'bot_profile_change'].every(has), audit.map((a) => a.action));
+  const rename = audit.find((a) => a.action === 'bot_profile_change');
+  check('audit keeps old and new values', rename.oldValue.includes('carol') && rename.newValue.includes('caroline') && rename.actor === 'bot', rename);
+
+  section('8. Backups and git');
+  await admin.post('/api/admin/backups');
+  await new Promise((ok) => setTimeout(ok, 800));
+  const files = fs.readdirSync(path.join(DATA, 'backups'));
+  check('backup database and manifest exist', files.some((f) => f.endsWith('.db')) && files.some((f) => f.endsWith('.manifest.json')), files);
+  check('payout, ban and bot changes each triggered a backup', ['payout', 'ban', 'bot'].every((t) => files.some((f) => new RegExp(`Z-([a-z]+_)*${t}[_.]`).test(f))), files);
+  const list = (await admin.get('/api/admin/backups')).data.backups;
+  const tar = await admin.get(`/api/admin/backups/${list[0].name}?type=full`);
+  fs.writeFileSync(path.join(tmp, 'full.tar'), tar.buf);
+  let listing = '';
+  try { listing = execFileSync('tar', ['-tf', path.join(tmp, 'full.tar')]).toString(); } catch {}
+  check('full download is a tar with database and media', listing.includes('app.db') && listing.includes(`media/videos/${vid}.mp4`), listing);
+  check('at most 30 backups are kept', await (async () => { for (let i = 0; i < 33; i++) await admin.post('/api/admin/backups'); return (await admin.get('/api/admin/backups')).data.backups.length <= 30; })());
+  const git = (...a) => { try { return execFileSync('git', a, { cwd: ROOT }).toString(); } catch { return null; } };
+  if (git('rev-parse', '--git-dir') !== null) {
+    check('data/ is gitignored', git('check-ignore', 'data/app.db') !== null);
+    check('nothing under data/ is tracked', git('ls-files', 'data') === '');
+  }
+
+  section('9. Non-admins get 403 on admin and bot routes');
+  const routes = [['GET', '/admin'], ['GET', '/api/admin/overview'], ['GET', '/api/admin/users'], ['POST', '/api/admin/adjust'], ['GET', '/api/admin/backups'], ['PUT', '/api/admin/settings'],
+    ['GET', '/api/admin/nope'], ['GET', '/api/bot'], ['PUT', '/api/bot'], ['POST', '/api/bot/order'], ['PUT', '/api/bot/avatar/alice']];
+  for (const [who, c] of [['user', bob], ['anonymous', anon]]) {
+    const got = [];
+    for (const [m, u] of routes) got.push((await c.call(m, u, m === 'GET' ? undefined : {})).status);
+    check(`${who}: all ${routes.length} routes answer 403`, got.every((s) => s === 403), got);
+  }
+  check('admin can open the dashboard', (await admin.get('/admin')).status === 200);
+  check('cross-site POST refused', (await bob.call('POST', '/api/wallet/tip', { to: 'alice', amount: '1' }, { 'X-Velt': '0' })).status === 403);
+  check('POST without a session refused', (await anon.put(`/api/videos/${vid}/reaction`, { kind: 'like' })).status === 401);
+  check('user cannot read another studio', (await bob.get(`/api/studio?userId=${ids.alice}`)).status === 403);
+
+  section('10. One like per user; client counts are ignored');
+  await bob.put(`/api/videos/${vid}/reaction`, { kind: 'like' });
+  const twice = await bob.put(`/api/videos/${vid}/reaction`, { kind: 'like', likes: 10000, likeCount: 10000 });
+  check('second like keeps the count at 1', twice.data.likes === 1, twice.data);
+  await bob.post(`/api/videos/${vid}/view`, { views: 10000 });
+  await bob.patch('/api/profile', { followers: 10000, followerCount: 10000 });
+  const card = (await anon.get(`/api/videos/${vid}`)).data.video;
+  check('stored counts unaffected by 10000 in the body', card.likes === 1 && card.views === 1 && (await anon.get('/api/users/alice')).data.followers === 1, card);
+  check('switch to dislike', (await bob.put(`/api/videos/${vid}/reaction`, { kind: 'dislike' })).data.dislikes === 1 && (await anon.get(`/api/videos/${vid}`)).data.video.likes === 0);
+  check('remove reaction', (await bob.put(`/api/videos/${vid}/reaction`, { kind: null })).data.dislikes === 0);
+  await bob.put(`/api/videos/${vid}/reaction`, { kind: 'like' });
+  await admin.post('/api/admin/adjust', { targetType: 'video', targetId: vid, metric: 'likes', delta: 5, reason: 'test adjustment' });
+  check('admin adjustment is its own row and recomputes the count', (await anon.get(`/api/videos/${vid}`)).data.video.likes === 6 && q('SELECT COUNT(*) n FROM count_adjustments').n === 1);
+  check('adjustment needs a reason', (await admin.post('/api/admin/adjust', { targetType: 'video', targetId: vid, metric: 'likes', delta: 5 })).status === 400);
+  const adj = (await alice.get('/api/cases')).data.adjustments[0];
+  await alice.post('/api/review-requests', { type: 'adjustment', id: adj.id, body: 'these likes were not mine to have' });
+  const adjReview = (await admin.get('/api/admin/reviews')).data.reviews.find((r) => r.type === 'adjustment');
+  await admin.post(`/api/admin/reviews/${adjReview.id}`, { decision: 'overturn', response: 'reverted' });
+  check('overturning a count change writes a correcting row', (await anon.get(`/api/videos/${vid}`)).data.video.likes === 1 && q('SELECT COUNT(*) n FROM count_adjustments').n === 2);
+
+  section('11. Security bot');
+  const targets = [];
+  for (let i = 0; i < 10; i++) {
+    const t = client(`10.1.0.${i}`);
+    await reg(t, `target${i}`);
+    targets.push(`target${i}`);
+  }
+  // Age the targets so this exercises the burst rule rather than the new-account ring rule.
+  db.exec("UPDATE users SET created_at=created_at-172800000 WHERE username LIKE 'target%'");
+  const spammer = client('10.2.0.1');
+  await reg(spammer, 'spammer');
+  const spamVideo = (await upload(spammer, 's.mp4', video)).data.id;
+  const statuses = [];
+  for (const t of targets) statuses.push((await spammer.post(`/api/users/${t}/follow`)).status);
+  check('burst of follows from a new account is cut off', statuses.slice(0, 8).every((s) => s === 200) && statuses[8] === 403, statuses);
+  const spamRow = (await users()).spammer;
+  check('account is banned immediately', spamRow.banned === true);
+  check('its session is ended', (await spammer.get('/api/wallet')).status === 401);
+  check('its videos are hidden', (await anon.get(`/api/videos/${spamVideo}`)).status === 404);
+  check('its follows stop counting', (await anon.get('/api/users/target0')).data.followers === 0);
+  const sec = (await admin.get('/api/admin/security')).data.events.find((e) => e.username === 'spammer');
+  check('security log shows the rule', sec?.rule === 'new_account_burst', sec);
+  check('admin is notified', (await admin.get('/api/notifications')).data.notifications.some((n) => n.type === 'security' && n.text.includes('spammer')));
+  await spammer.post('/api/login', { username: 'spammer', password: 'password-123' });
+  check('banned user cannot unban themself', (await spammer.post(`/api/admin/users/${spamRow.id}/unban`)).status === 403);
+  check('another user cannot unban', (await bob.post(`/api/admin/users/${spamRow.id}/unban`)).status === 403);
+  check('admin can unban', (await admin.post(`/api/admin/users/${spamRow.id}/unban`)).status === 200 && (await users()).spammer.banned === false);
+
+  const sign = [];
+  for (let i = 0; i < 4; i++) sign.push((await reg(client('10.3.0.1'), `farm${i}`)).status);
+  check('4th signup from one IP is banned', sign.join() === '200,200,200,403' && (await users()).farm3.banned && !(await users()).farm0.banned, sign);
+  const victim = client('10.4.0.1');
+  await reg(victim, 'victim');
+  for (let i = 0; i < 5; i++) await client('10.4.0.2').post('/api/login', { username: 'victim', password: 'wrong-password' });
+  check('5 failed logins lock the account', (await users()).victim.banned);
+  for (let i = 0; i < 6; i++) await client('10.4.0.3').post('/api/login', { username: 'owner', password: 'wrong-password' });
+  check('failed logins never ban an admin', (await admin.get('/api/admin/overview')).status === 200 && (await users()).owner.banned === false);
+  for (let i = 0; i < 5; i++) await reg(client(`10.5.0.${i}`), `ring${i}`);
+  const ringer = client('10.5.1.1');
+  await reg(ringer, 'ringer');
+  const ring = [];
+  for (let i = 0; i < 5; i++) ring.push((await ringer.post(`/api/users/ring${i}/follow`)).status);
+  check('ring of brand-new accounts trips the bot', ring[4] === 403 && (await admin.get('/api/admin/security')).data.events.some((e) => e.rule === 'new_account_ring'), ring);
+  await admin.put('/api/admin/settings', { sec_like_max: 2 });
+  await reg(client('10.6.0.1'), 'fast');
+  db.exec("UPDATE users SET created_at=created_at-172800000 WHERE username='fast'");
+  const fast = client('10.6.0.1');
+  await fast.post('/api/login', { username: 'fast', password: 'password-123' });
+  const flips = [];
+  for (let i = 0; i < 3; i++) { flips.push((await fast.put(`/api/videos/${vid}/reaction`, { kind: 'like' })).status); await fast.put(`/api/videos/${vid}/reaction`, { kind: null }); }
+  check('too many likes in a window bans, using the edited limit', flips.join() === '200,200,403', flips);
+  await admin.put('/api/admin/settings', { sec_like_max: 30 });
+  let limited = 0;
+  for (let i = 0; i < 14; i++) limited = (await bob.post(`/api/videos/${vid}/comments`, { body: `spam ${i}` })).status;
+  check('comment rate limit answers 429', limited === 429, limited);
+
+  section('12. Reports and review requests');
+  const rep = await bob.post('/api/reports', { targetType: 'video', targetId: vid, reason: 'spam', note: 'looks like spam' });
+  check('report gets a case number and open status', /^VLT-\d{6}$/.test(rep.data.caseNo) && rep.data.status === 'open', rep.data);
+  const caseId = (await admin.get('/api/admin/reports')).data.reports[0].id;
+  await admin.get(`/api/admin/reports/${caseId}`);
+  check('opening the case moves it to in review', (await bob.get('/api/cases')).data.reports[0].status === 'in_review');
+  check('closing needs a reason', (await admin.post(`/api/admin/reports/${caseId}/close`, { action: 'dismiss' })).status === 400);
+  await admin.post(`/api/admin/reports/${caseId}/close`, { action: 'dismiss', reason: 'not spam' });
+  const closed = (await bob.get('/api/cases')).data.reports[0];
+  check('reporter sees the result and can request review', closed.status === 'dismissed' && closed.resolution === 'not spam' && closed.canRequestReview, closed);
+  check('reporter requests review', (await bob.post('/api/review-requests', { type: 'report', id: caseId, body: 'please look again' })).status === 200);
+  check('only one open request per decision', (await bob.post('/api/review-requests', { type: 'report', id: caseId, body: 'and again' })).status === 409);
+  check('appeal is in the admin queue', (await admin.get('/api/admin/reviews')).data.reviews.some((r) => r.type === 'report' && r.status === 'open' && r.body === 'please look again'));
+  check('nobody else can appeal it', (await alice.post('/api/review-requests', { type: 'report', id: caseId, body: 'not mine' })).status === 404);
+  const rq = (await admin.get('/api/admin/reviews')).data.reviews.find((r) => r.status === 'open');
+  await admin.post(`/api/admin/reviews/${rq.id}`, { decision: 'overturn', response: 'looking again' });
+  await admin.post(`/api/admin/reports/${caseId}/close`, { action: 'remove', reason: 'on second look, spam' });
+  check('removing via report hides the video', (await anon.get(`/api/videos/${vid}`)).status === 404);
+  const removal = (await alice.get('/api/cases')).data.removals.find((r) => r.targetType === 'video' && !r.reversedAt);
+  await alice.post('/api/review-requests', { type: 'removal', id: removal.id, body: 'it is my own work' });
+  const rr = (await admin.get('/api/admin/reviews')).data.reviews.find((r) => r.status === 'open');
+  await admin.post(`/api/admin/reviews/${rr.id}`, { decision: 'overturn', response: 'restored' });
+  check('overturning a removal restores the video', (await anon.get(`/api/videos/${vid}`)).status === 200);
+  const farm = client('10.3.0.1');
+  await farm.post('/api/login', { username: 'farm3', password: 'password-123' });
+  const ban = (await farm.get('/api/cases')).data.bans[0];
+  check('banned user can file a review', (await farm.post('/api/review-requests', { type: 'ban', id: ban.id, body: 'I share this network' })).status === 200);
+  const br = (await admin.get('/api/admin/reviews')).data.reviews.find((r) => r.status === 'open');
+  await admin.post(`/api/admin/reviews/${br.id}`, { decision: 'overturn', response: 'unbanned' });
+  check('overturning a ban unbans', (await users()).farm3.banned === false);
+  check('user is notified of the decision', (await alice.get('/api/notifications')).data.notifications.some((n) => n.type === 'review'));
+
+  section('13. Studio graphs come from stored events');
+  const eve = client('10.7.0.1');
+  await reg(eve, 'eve');
+  const eveVideo = (await upload(eve, 'e.mp4', video)).data.id;
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const before = (await eve.get('/api/studio?range=7')).data;
+  check('flat when nothing happened', before.days.length === 7 && Object.values(before.series).every((s) => s.every((n) => n === 0)), before.series);
+  await admin.put('/api/admin/settings', { earn_rate_cents_per_1000: 100000 });
+  await alice.post('/api/users/eve/follow');
+  await alice.put(`/api/videos/${eveVideo}/reaction`, { kind: 'like' });
+  await alice.post(`/api/videos/${eveVideo}/view`);
+  await alice.post(`/api/videos/${eveVideo}/view`);
+  await eve.post(`/api/videos/${eveVideo}/view`);
+  const after = (await eve.get('/api/studio?range=7')).data;
+  check('follow, like, view show today', after.series.followers[6] === 1 && after.series.likes[6] === 1 && after.series.views[6] === 1, after.series);
+  check('views count once per user per day, never your own', sum(after.series.views) === 1 && after.totals.views === 1);
+  const earned = (await eve.get('/api/wallet')).data.ledger.filter((l) => l.reason === 'view_earnings').reduce((n, l) => n + l.amount, 0);
+  check('earnings graph matches the ledger', earned === 100 && sum(after.series.earnings) === 100 && after.totals.earnings === 100, { earned, graph: after.series.earnings });
+  check('other days stay zero', Object.values(after.series).every((s) => s.slice(0, 6).every((n) => n === 0)));
+  check('28 and 90 day ranges', (await eve.get('/api/studio?range=28')).data.days.length === 28 && (await eve.get('/api/studio?range=90')).data.days.length === 90);
+  check('admin can open any studio', (await admin.get(`/api/studio?userId=${(await users()).eve.id}`)).data.totals.views === 1);
+
+  section('Extra: block, maintenance, Cloudflare hand-off');
+  await eve.post('/api/users/alice/block');
+  check('blocked user cannot follow or message', (await alice.post('/api/users/eve/follow')).status !== 200 && (await alice.post('/api/chats/eve', { body: 'hi' })).status === 403);
+  await admin.put('/api/admin/settings', { maintenance_mode: 1 });
+  check('maintenance mode blocks users, not the admin', (await eve.get('/api/feed')).status === 503 && (await admin.get('/api/feed')).status === 200);
+  await admin.put('/api/admin/settings', { maintenance_mode: 0 });
+  const cf = await admin.put('/api/admin/cloudflare', { accountId: 'acct123', streamToken: 'secret-token' });
+  check('token saved in data/, never sent back', cf.data.mode === 'stream' && !JSON.stringify(cf.data).includes('secret-token') && fs.existsSync(path.join(DATA, 'cloudflare.json')));
+  const cup = await upload(eve, 'cf.mp4', video);
+  check('server hands the browser a one-time upload URL only', cup.data.cloudflare?.url === 'https://upload.example/mockuid' && !JSON.stringify(cup.data).includes('secret-token') && cfAuth === 'Bearer secret-token', cup.data);
+  await eve.post(`/api/videos/${cup.data.id}/cloudflare-complete`);
+  const played = (await eve.get(`/api/videos/${cup.data.id}`)).data.video;
+  check('playback switches to Cloudflare, local kept as fallback', played.src.startsWith('https://cdn.example/') && played.fallbackSrc === `/media/video/${cup.data.id}`, played);
+  await admin.put('/api/admin/cloudflare', { accountId: 'acct123', clear: ['streamToken'], r2AccessKeyId: 'AK', r2SecretAccessKey: 'SK', r2Bucket: 'velt' });
+  const r2 = await upload(eve, 'r2.mp4', video);
+  check('R2 gives a presigned PUT URL without the secret', r2.data.cloudflare?.kind === 'r2' && r2.data.cloudflare.url.includes('X-Amz-Signature=') && !r2.data.cloudflare.url.includes('SK&'), r2.data);
+  const { presign } = await import('../src/cloudflare.js');
+  // Published AWS SigV4 query-signing example.
+  const signed = presign({ method: 'GET', host: 'examplebucket.s3.amazonaws.com', pathname: '/test.txt', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', region: 'us-east-1', expires: 86400, date: new Date('2013-05-24T00:00:00Z') });
+  check('presigner matches the AWS reference signature', signed.endsWith('X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404'), signed);
+  check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
+  db.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// presign() is imported from the app, so point that import at the throwaway folder too.
+process.env.VELT_DATA = DATA;
+try {
+  await main();
+} catch (err) {
+  failed++;
+  console.error('\nTest run crashed:', err, '\n', serverLog.slice(-2000));
+} finally {
+  server.kill();
+  mock.close();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  setTimeout(() => { fs.rmSync(DATA, { recursive: true, force: true }); process.exit(failed ? 1 : 0); }, 300);
+}

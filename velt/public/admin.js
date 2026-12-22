@@ -1,0 +1,251 @@
+import { el, api, act, toast, usd, when, field, table, ask, graphs } from './ui.js';
+
+const main = document.getElementById('main');
+const TABS = ['overview', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
+const show = (title, ...c) => main.replaceChildren(el('h1', {}, title), el('div', {}, c));
+const btn = (label, fn, cls = '') => el('button', { class: cls, onclick: act(fn) }, label);
+const reasonAsk = async (title, extra = []) => ask(title, [...extra, { name: 'reason', label: 'Reason (required, stored in the audit log)', required: true }]);
+const done = async (message) => { toast(message); await render(); };
+const code = (v) => el('code', {}, v ?? '');
+const searchBox = (value, onSearch) => {
+  const input = el('input', { type: 'search', placeholder: 'Search', value });
+  return el('form', { class: 'row', onsubmit: act(() => onSearch(input.value)) }, input, el('button', {}, 'Search'));
+};
+
+async function adjust(targetType, targetId, metric) {
+  const v = await reasonAsk(`Adjust ${metric}`, [{ name: 'delta', label: 'Change by (for example 5 or -3)', type: 'number', required: true }]);
+  if (!v) return;
+  const r = await api('POST', '/api/admin/adjust', { targetType, targetId, metric, delta: Number(v.delta), reason: v.reason });
+  await done(`${metric} now ${r.count}`);
+}
+
+const videoActions = (v) => el('div', { class: 'row wrap' },
+  el('a', { href: `/#/v/${v.id}` }, 'Watch'),
+  v.status === 'active' ? btn('Hide', async () => { const a = await reasonAsk('Hide video'); if (a) { await api('POST', `/api/admin/videos/${v.id}/hide`, a); await done('Hidden'); } }) : btn('Restore', async () => { await api('POST', `/api/admin/videos/${v.id}/restore`, {}); await done('Restored'); }),
+  v.status !== 'deleted' ? btn('Delete', async () => { const a = await reasonAsk('Delete video'); if (a) { await api('POST', `/api/admin/videos/${v.id}/delete`, a); await done('Deleted'); } }, 'danger') : null,
+  v.status === 'active' ? btn(v.featured ? 'Unfeature' : 'Feature', async () => { await api('POST', `/api/admin/videos/${v.id}/feature`, { featured: !v.featured }); await done('Saved'); }, 'ghost') : null,
+  btn('± Likes', () => adjust('video', v.id, 'likes'), 'ghost'), btn('± Dislikes', () => adjust('video', v.id, 'dislikes'), 'ghost'));
+const videoTable = (videos) => table(['Id', 'Creator', 'Caption', 'State', 'Likes', 'Dislikes', 'Views', 'Actions'],
+  videos.map((v) => [v.id, `@${v.creator.username}`, v.caption, v.status + (v.featured ? ' ★' : '') + (v.ai ? ' · AI' : ''), v.likes, v.dislikes, v.views, videoActions(v)]));
+
+const userActions = (u) => el('div', { class: 'row wrap' },
+  el('a', { href: `#users/${u.id}` }, 'Open'),
+  u.banned
+    ? btn('Unban', async () => { const a = await ask(`Unban @${u.username}`, [{ name: 'reason', label: 'Reason (optional)' }]); if (a) { await api('POST', `/api/admin/users/${u.id}/unban`, a); await done('Unbanned'); } })
+    : u.role === 'admin' ? null : btn('Ban', async () => { const a = await reasonAsk(`Ban @${u.username}`); if (a) { await api('POST', `/api/admin/users/${u.id}/ban`, a); await done('Banned'); } }, 'danger'),
+  u.isBot || u.banned ? null : btn(u.role === 'admin' ? 'Remove admin' : 'Make admin', async () => {
+    if (!(await ask(`${u.role === 'admin' ? 'Remove admin from' : 'Make'} @${u.username}${u.role === 'admin' ? '' : ' an admin'}?`, []))) return;
+    await api('POST', `/api/admin/users/${u.id}/role`, { role: u.role === 'admin' ? 'user' : 'admin' }); await done('Saved');
+  }, 'ghost'));
+
+const views = {
+  async overview() {
+    const o = await api('GET', '/api/admin/overview');
+    const tile = (label, value, href) => el('a', { class: 'card', href }, el('h3', {}, label), el('div', { class: 'big' }, value));
+    show('Overview',
+      o.proxyWarning ? el('div', { class: 'card warn' }, el('strong', {}, 'Velt is behind a proxy or tunnel but does not trust it. '), 'All visitors look like one IP, so the security bot will ban real people. Stop Velt, set VELT_TRUST_PROXY=1 and start it again.') : null,
+      o.cloudflare ? null : el('div', { class: 'card warn' }, el('strong', {}, 'Cloudflare not connected. '), 'Videos are stored and played from this computer. ', el('a', { href: '#cloudflare' }, 'Set it up')),
+      el('div', { class: 'cards' }, tile('Users', o.users, '#users'), tile('Videos', o.videos, '#videos'), tile('Comments', o.comments, '#comments'), tile('Messages', o.messages, '#overview'),
+        tile('Open reports', o.openReports, '#reports'), tile('Review requests', o.openReviews, '#reviews'), tile('Pending payouts', o.pendingPayouts, '#payouts'),
+        tile('Available balances', usd(o.totalAvailable), '#users'), tile('Locked balances', usd(o.totalLocked), '#payouts')));
+  },
+
+  async users(id, q = '') {
+    if (id) return views.user(id);
+    const { users } = await api('GET', `/api/admin/users?q=${encodeURIComponent(q)}`);
+    show('Users', searchBox(q, (value) => views.users('', value)),
+      table(['User', 'Name', 'Role', 'State', 'Followers', 'Available', 'Locked', 'Signup IP', 'Actions'],
+        users.map((u) => [`@${u.username}`, u.displayName, u.isBot ? 'bot' : u.role, u.banned ? 'banned' : 'ok', u.followers, usd(u.available), usd(u.locked), u.signupIp || '', userActions(u)])));
+  },
+
+  async user(id) {
+    const d = await api('GET', `/api/admin/users/${id}`);
+    const u = d.user;
+    const inputs = { username: el('input', { value: u.username }), displayName: el('input', { value: u.displayName }), bio: el('textarea', { rows: 2 }), website: el('input', { value: u.website }), password: el('input', { type: 'password', autocomplete: 'new-password' }) };
+    inputs.bio.value = u.bio;
+    show(`@${u.username}`, userActions(u),
+      el('div', { class: 'cards' },
+        el('form', { class: 'card', onsubmit: act(async () => {
+          const body = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+          if (!body.password) delete body.password;
+          await api('PATCH', `/api/admin/users/${u.id}`, body); await done('Profile saved');
+        }) }, el('h3', {}, 'Profile'), field('Username', inputs.username), field('Display name', inputs.displayName), field('Bio', inputs.bio), field('Website', inputs.website), field('New password (leave blank to keep)', inputs.password), el('button', {}, 'Save')),
+        el('section', { class: 'card' }, el('h3', {}, 'Wallet'), el('p', {}, `Available ${usd(d.wallet.available)} · Locked ${usd(d.wallet.locked)}`),
+          el('div', { class: 'row' }, ['credit', 'debit'].map((direction) => btn(direction === 'credit' ? 'Credit' : 'Debit', async () => {
+            const v = await reasonAsk(`${direction} @${u.username}`, [{ name: 'amount', label: 'Dollars', required: true }]);
+            if (v) { await api('POST', `/api/admin/users/${u.id}/wallet`, { ...v, direction }); await done('Ledger row added'); }
+          }))),
+          el('h3', {}, 'Followers'), el('p', {}, u.followers), btn('± Followers', () => adjust('user', u.id, 'followers'), 'ghost'))),
+      el('h2', {}, 'Ledger'), table(['Time', 'Id', 'Reason', 'Balance', 'Amount', 'Related', 'Note'], d.wallet.ledger.map((l) => [when(l.createdAt), l.id, l.reason, l.bucket, usd(l.amount), l.refType ? `${l.refType} #${l.refId}` : '', l.note])),
+      el('h2', {}, 'Videos'), videoTable(d.videos),
+      el('h2', {}, 'Recent activity (IP and time)'), table(['Time', 'Action', 'Target', 'IP'], d.recent.map((r) => [when(r.createdAt), r.type, r.targetId ?? '', r.ip])),
+      el('h2', {}, 'Current likes and follows'), table(['Time', 'What', 'IP'], [...d.engagement.likes.map((l) => [when(l.createdAt), `${l.kind} video #${l.videoId}`, l.ip]), ...d.engagement.follows.map((f) => [when(f.createdAt), `follows user #${f.userId}`, f.ip])]),
+      el('h2', {}, 'Studio (last 28 days)'), graphs(d.studio));
+  },
+
+  async videos(_, q = '') {
+    const { videos } = await api('GET', `/api/admin/videos?q=${encodeURIComponent(q)}`);
+    show('Videos', searchBox(q, (value) => views.videos('', value)), videoTable(videos));
+  },
+
+  async comments(_, q = '') {
+    const { comments } = await api('GET', `/api/admin/comments?q=${encodeURIComponent(q)}`);
+    show('Comments', searchBox(q, (value) => views.comments('', value)),
+      table(['Time', 'User', 'Comment', 'Video', 'IP', 'Action'], comments.map((c) => [when(c.createdAt), `@${c.username}`, c.body, el('a', { href: `/#/v/${c.videoId}` }, `#${c.videoId}`), c.ip,
+        c.deletedAt ? 'deleted' : btn('Delete', async () => { const a = await reasonAsk('Delete comment'); if (a) { await api('POST', `/api/admin/comments/${c.id}/delete`, a); await done('Deleted'); } }, 'danger')])));
+  },
+
+  async reports(id) {
+    if (id) {
+      const { report: r, content } = await api('GET', `/api/admin/reports/${id}`);
+      const close = (action, label) => btn(label, async () => { const a = await reasonAsk(label); if (a) { await api('POST', `/api/admin/reports/${r.id}/close`, { action, ...a }); toast('Case closed'); location.hash = '#reports'; } }, action === 'ban' || action === 'remove' ? 'danger' : '');
+      return show(`Case ${r.caseNo}`,
+        el('div', { class: 'card' },
+          el('p', {}, `Status: ${r.status.replace('_', ' ')} · Reason: ${r.reason}`),
+          el('p', {}, 'Reporter: ', el('a', { href: `#users/${r.reporter.id}` }, `@${r.reporter.username}`), ' · Reported: ', el('a', { href: `#users/${r.targetUser.id}` }, `@${r.targetUser.username}`)),
+          el('p', {}, `Note: ${r.note || 'none'}`),
+          el('h3', {}, `Reported ${r.targetType} (as reported)`), el('blockquote', {}, r.snapshot),
+          r.targetType === 'video' ? el('video', { src: `/media/video/${r.targetId}`, controls: true, class: 'preview' }) : null,
+          content?.body ? el('p', {}, `Current text: ${content.body}`) : null,
+          ['open', 'in_review'].includes(r.status)
+            ? el('div', { class: 'row wrap' }, close('remove', r.targetType === 'user' ? 'Clear profile content' : 'Remove content'), close('ban', 'Ban user'), close('action_taken', 'Mark action taken'), close('dismiss', 'Dismiss'))
+            : el('p', {}, `Closed: ${r.action}. ${r.resolution}`)));
+    }
+    const { reports } = await api('GET', '/api/admin/reports');
+    show('Reports', table(['Case', 'When', 'About', 'Reason', 'Reporter', 'Reported', 'Status', ''],
+      reports.map((r) => [r.caseNo, when(r.createdAt), r.targetType, r.reason, `@${r.reporter.username}`, `@${r.targetUser.username}`, r.status.replace('_', ' '), el('a', { href: `#reports/${r.id}` }, 'Open')])));
+  },
+
+  async reviews() {
+    const { reviews } = await api('GET', '/api/admin/reviews');
+    const describe = (q) => {
+      const d = q.decision;
+      if (q.type === 'ban') return `Ban (${d.source}): ${d.reason}`;
+      if (q.type === 'removal') return `${d.action} ${d.target_type} #${d.target_id}: ${d.reason}`;
+      if (q.type === 'adjustment') return `${d.metric} ${d.delta > 0 ? '+' : ''}${d.delta} on ${d.target_type} #${d.target_id}: ${d.reason}`;
+      return `Report ${d.case_no} closed (${d.action}): ${d.resolution}`;
+    };
+    const decide = (q, decision) => btn(decision === 'uphold' ? 'Uphold' : 'Overturn', async () => {
+      const v = await ask(`${decision} this decision?`, [{ name: 'response', label: 'Message to the user (required)', required: true }]);
+      if (v) { await api('POST', `/api/admin/reviews/${q.id}`, { decision, ...v }); await done('Review closed'); }
+    }, decision === 'uphold' ? 'ghost' : '');
+    show('Review requests', table(['When', 'User', 'Decision', 'Why it should change', 'Status'],
+      reviews.map((q) => [when(q.createdAt), `@${q.user.username}`, describe(q), q.body, q.status === 'open' ? el('div', { class: 'row' }, decide(q, 'uphold'), decide(q, 'overturn')) : `${q.status}: ${q.response}`])));
+  },
+
+  async payouts() {
+    const { payouts } = await api('GET', '/api/admin/payouts');
+    const actions = (p) => el('div', { class: 'row wrap' },
+      p.status === 'requested' ? btn('Approve', async () => { await api('POST', `/api/admin/payouts/${p.id}/approve`, {}); await done('Approved. Now send the USDT from your own wallet.'); }) : null,
+      p.status === 'under_review' ? btn('Mark sent', async () => {
+        const v = await ask(`Send ${usd(p.amount - p.fee).slice(1)} USDT on ${p.network} first`, [{ name: 'txHash', label: 'Transaction hash', required: true }], 'Mark sent');
+        if (v) { await api('POST', `/api/admin/payouts/${p.id}/sent`, v); await done('Marked sent'); }
+      }) : null,
+      ['requested', 'under_review'].includes(p.status) ? btn('Reject', async () => { const a = await reasonAsk('Reject payout'); if (a) { await api('POST', `/api/admin/payouts/${p.id}/reject`, a); await done('Rejected and refunded'); } }, 'danger') : p.txHash ? code(p.txHash) : p.reason || '');
+    show('Payout desk', el('p', { class: 'muted' }, 'Velt never sends crypto. Approve, send the “USDT to send” amount from your own wallet, then paste the transaction hash.'),
+      table(['When', 'User', 'Locked', 'Fee', 'USDT to send', 'Network', 'Address', 'Status', 'Actions'],
+        payouts.map((p) => [when(p.createdAt), `@${p.username}`, usd(p.amount), usd(p.fee), usd(p.amount - p.fee).slice(1), p.network, code(p.address), p.status.replace('_', ' '), actions(p)])));
+  },
+
+  async security() {
+    const { events } = await api('GET', '/api/admin/security');
+    show('Security log', table(['When', 'Rule', 'Detail', 'Account', 'IP', 'Action'], events.map((e) => [when(e.createdAt), e.rule, e.detail,
+      e.userId ? el('a', { href: `#users/${e.userId}` }, `@${e.username}`) : '', e.ip,
+      e.bannedAt ? btn('Unban', async () => { const a = await ask(`Unban @${e.username}`, [{ name: 'reason', label: 'Reason (optional)' }]); if (a) { await api('POST', `/api/admin/users/${e.userId}/unban`, a); await done('Unbanned'); } }) : 'not banned'])));
+  },
+
+  async bot() {
+    const b = await api('GET', '/api/bot');
+    const inputs = { username: el('input', { value: b.bot.username }), displayName: el('input', { value: b.bot.displayName }), bio: el('textarea', { rows: 2 }), website: el('input', { value: b.bot.website }) };
+    inputs.bio.value = b.bot.bio;
+    const enabled = el('input', { type: 'checkbox', checked: b.enabled });
+    const pic = el('input', { type: 'file', accept: 'image/*' });
+    const rows = el('div', {});
+    const addRow = (keyword = '', response = '') => {
+      const row = el('div', { class: 'row reply' }, el('input', { value: keyword, placeholder: 'keyword', maxlength: 60 }), el('input', { value: response, placeholder: 'response', maxlength: 500 }));
+      row.append(el('button', { type: 'button', class: 'ghost', onclick: () => row.remove() }, 'Remove'));
+      rows.append(row);
+    };
+    b.replies.forEach((r) => addRow(r.keyword, r.response));
+    const order = { username: el('input', { required: true }), newUsername: el('input', {}), displayName: el('input', {}), bio: el('textarea', { rows: 2 }), website: el('input', {}) };
+    const orderPic = el('input', { type: 'file', accept: 'image/*' });
+    show('Bot', el('div', { class: 'cards' },
+      el('form', { class: 'card', onsubmit: act(async () => {
+        const replies = [...rows.children].map((r) => { const [k, v] = r.querySelectorAll('input'); return { keyword: k.value, response: v.value }; }).filter((r) => r.keyword || r.response);
+        await api('PUT', '/api/bot', { ...Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])), enabled: enabled.checked, replies });
+        if (pic.files[0]) await api('PUT', `/api/bot/avatar/${inputs.username.value.toLowerCase()}`, pic.files[0]);
+        await done('Bot saved');
+      }) }, el('h3', {}, 'The bot account'), el('label', { class: 'check' }, enabled, 'Bot is on'), field('Username', inputs.username), field('Display name', inputs.displayName), field('Bio', inputs.bio), field('Website', inputs.website), field('Avatar', pic),
+        el('h3', {}, 'Keyword replies (sent when someone messages the bot)'), rows, el('button', { type: 'button', class: 'ghost', onclick: () => addRow() }, 'Add reply'), el('button', {}, 'Save bot')),
+      el('form', { class: 'card', onsubmit: act(async () => {
+        const body = Object.fromEntries(Object.entries(order).map(([k, i]) => [k, i.value]));
+        let name = body.username;
+        if (body.newUsername || body.displayName || body.bio || body.website) name = (await api('POST', '/api/bot/order', body)).user.username;
+        else if (!orderPic.files[0]) throw new Error('Tell the bot what to change');
+        if (orderPic.files[0]) await api('PUT', `/api/bot/avatar/${encodeURIComponent(name)}`, orderPic.files[0]);
+        await done('The bot made the change. It is in the audit log.');
+      }) }, el('h3', {}, 'Order the bot to change a profile'), el('p', { class: 'muted small' }, 'Leave a field blank to keep it.'),
+        field('Which user (username)', order.username), field('New username', order.newUsername), field('New display name', order.displayName), field('New bio', order.bio), field('New website', order.website), field('New avatar', orderPic), el('button', {}, 'Order the bot'))));
+  },
+
+  async settings() {
+    const { settings } = await api('GET', '/api/admin/settings');
+    const LABELS = {
+      site_name: 'Site name', maintenance_mode: 'Maintenance mode (1 = on)', earn_rate_cents_per_1000: 'Earn rate: cents per 1,000 views', min_payout_cents: 'Minimum payout (cents)', payout_fee_cents: 'Payout fee (cents)',
+      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours',
+      sec_like_max: 'Ban above this many likes per window', sec_dislike_max: 'Ban above this many dislikes per window', sec_follow_max: 'Ban above this many follows per window', sec_ip_multiplier: 'Per-IP limit = account limit ×',
+      sec_window_seconds: 'Window (seconds)', sec_new_account_hours: 'Account is “brand new” for (hours)', sec_new_burst_max: 'New account: ban above this many likes+follows per window',
+      sec_signup_max_per_ip: 'Ban signups above this many per IP', sec_signup_window_minutes: 'Signup window (minutes)', sec_login_fail_max: 'Failed logins that lock an account', sec_login_fail_ip_max: 'Failed logins that block an IP', sec_login_window_minutes: 'Failed-login window (minutes)',
+      sec_ring_size: 'Ring: brand-new accounts liked/followed by one new account', sec_ring_window_minutes: 'Ring window (minutes)',
+    };
+    const inputs = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, el('input', { type: typeof v === 'number' ? 'number' : 'text', value: v, required: true })]));
+    show('Settings', el('form', { class: 'card narrow', onsubmit: act(async () => {
+      await api('PUT', '/api/admin/settings', Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.type === 'number' ? Number(i.value) : i.value])));
+      await done('Settings saved');
+    }) }, Object.entries(inputs).map(([k, i]) => field(LABELS[k] || `Rate limit: ${k.slice(3)} requests per window`, i)), el('button', {}, 'Save settings')));
+  },
+
+  async cloudflare() {
+    const c = await api('GET', '/api/admin/cloudflare');
+    const fields = [['accountId', 'Account id'], ['streamToken', 'Stream API token (preferred)'], ['r2AccessKeyId', 'R2 access key id'], ['r2SecretAccessKey', 'R2 secret access key'], ['r2Bucket', 'R2 bucket'], ['r2PublicUrl', 'R2 public URL (optional)']];
+    const inputs = Object.fromEntries(fields.map(([k]) => [k, el('input', { type: /Token|Secret/.test(k) ? 'password' : 'text', value: c[k] || '', placeholder: c[`${k}Set`] ? 'saved (leave blank to keep)' : '', autocomplete: 'off' })]));
+    show('Cloudflare',
+      el('div', { class: `card ${c.mode && c.lastCheck?.ok !== false ? '' : 'warn'}` },
+        el('strong', {}, !c.mode ? 'Cloudflare not connected' : c.lastCheck ? (c.lastCheck.ok ? c.lastCheck.message : `Cloudflare not connected: ${c.lastCheck.message}`) : `Configured for ${c.mode === 'stream' ? 'Stream' : 'R2'} (not tested yet)`),
+        el('p', { class: 'muted' }, 'Uploads always keep a local copy, so the site works either way. Saved in data/cloudflare.json on this computer only.')),
+      el('form', { class: 'card narrow', onsubmit: act(async () => {
+        await api('PUT', '/api/admin/cloudflare', Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])));
+        await api('POST', '/api/admin/cloudflare/test', {}).catch((e) => toast(e.message));
+        await render();
+      }) }, fields.map(([k, label]) => field(label, inputs[k])), el('button', {}, 'Save and test'),
+        btn('Disconnect', async () => { await api('PUT', '/api/admin/cloudflare', { clear: fields.map(([k]) => k) }); await done('Disconnected'); }, 'ghost')),
+      el('div', { class: 'card' }, el('h3', {}, 'R2 only: the bucket needs this CORS policy'), el('pre', {}, JSON.stringify([{ AllowedOrigins: [location.origin], AllowedMethods: ['PUT', 'GET'], AllowedHeaders: ['Content-Type', 'Range'], MaxAgeSeconds: 3600 }], null, 2))));
+  },
+
+  async audit() {
+    const { entries } = await api('GET', '/api/admin/audit');
+    show('Audit log', table(['When', 'Actor', 'Admin', 'Action', 'Target', 'Old', 'New', 'Reason'],
+      entries.map((a) => [when(a.createdAt), a.actor, a.admin ? `@${a.admin}` : '', a.action, `${a.targetType || ''} ${a.targetId ?? ''}`, code(a.oldValue), code(a.newValue), a.reason || ''])));
+  },
+
+  async backups() {
+    const { backups } = await api('GET', '/api/admin/backups');
+    show('Backups', el('p', { class: 'muted' }, 'The newest 30 are kept in data/backups/. “Full” includes every video and avatar. To restore: stop the server, replace data/app.db with a backup .db file, delete app.db-wal and app.db-shm, and start again.'),
+      btn('Create backup now', async () => { await api('POST', '/api/admin/backups', {}); await done('Backup created'); }),
+      table(['Backup', 'Database size', 'Download'], backups.map((b) => [b.name, `${Math.ceil(b.size / 1024)} KB`,
+        el('div', { class: 'row' }, el('a', { href: `/api/admin/backups/${b.name}?type=db`, download: '' }, 'Database'), el('a', { href: `/api/admin/backups/${b.name}?type=full`, download: '' }, 'Full (.tar)'))])));
+  },
+};
+
+async function render() {
+  const [name, id] = (location.hash.slice(1) || 'overview').split('/');
+  const tab = TABS.includes(name) ? name : 'overview';
+  document.getElementById('tabs').replaceChildren(...TABS.map((t) => el('a', { href: `#${t}`, class: t === tab ? 'on' : '' }, t)));
+  try {
+    await views[tab](id);
+  } catch (err) {
+    show('That did not work', el('p', {}, err.message));
+  }
+}
+addEventListener('hashchange', render);
+render();

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Velt is a separate, dependency-free app with its own tests.
+    "velt/**",
   ]),
 ]);
 

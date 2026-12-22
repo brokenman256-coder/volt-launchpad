@@ -8,6 +8,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
+    "velt": "node velt/server.js",
     "bot:seed": "node scripts/run-bot.mjs"
   },
   "dependencies": {
