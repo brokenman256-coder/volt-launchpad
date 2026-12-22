@@ -14,9 +14,10 @@ import './src/routes/videos.js';
 import './src/routes/money.js';
 import './src/routes/messaging.js';
 import './src/routes/reports.js';
+import './src/routes/discover.js';
 import { ensureBot } from './src/routes/admin.js';
 
-const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
+const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'] };
 const CSP = "default-src 'self'; media-src 'self' blob: https:; connect-src 'self' https:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 function sameOrigin(req) {

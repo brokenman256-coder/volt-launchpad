@@ -34,6 +34,18 @@ Other settings by environment variable: `PORT` (3000), `HOST` (0.0.0.0), `VELT_D
 | Cloudflare | Admin → Cloudflare. Stream token, or R2 keys plus the CORS policy shown on that page |
 | Tests | `node test/e2e.js` (throwaway data folder; ffmpeg optional) |
 
+## What is on the site
+
+Home feed with stories and suggestions, Reels, Explore and hashtags, photo posts (up to 10, with filters), stories that
+expire after 24 hours, comments with replies and likes, @mentions, saved posts, sharing into direct messages, followers
+and following lists, private accounts with follow requests, wallet and payouts, studio graphs.
+Not included: live video, calls, shopping and ads.
+
+- Only reels earn view money. Photos and stories earn nothing from views.
+- Cloudflare holds reels only; photos and stories stay in `data/media/`.
+- Photos are redrawn in the browser before upload, which removes camera location data (GIFs and videos are sent as they are).
+- An expired story leaves the site; its file stays on disk.
+
 ## How the rules work
 
 - **Money** is integer cents in an append-only ledger; balances are sums of rows. Velt never sends crypto: you pay from your own wallet and paste the transaction hash. The payout fee comes out of the requested amount.

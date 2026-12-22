@@ -25,6 +25,11 @@ const ICONS = {
   cases: 'M12 4v16M5 20h14M4 8h16M7 8l-3 6h6zM17 8l-3 6h6z',
   admin: 'M12 3 20 6v6c0 5-4 8-8 9-4-1-8-4-8-9V6z',
   menu: 'M3 6h18M3 12h18M3 18h18',
+  reels: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 8h18M8 3l3 5M14 3l3 5M10 11.500v6l5-3z',
+  bookmark: 'M6 3h12v18l-6-5-6 5z',
+  dots: 'M5 12h.010M12 12h.010M19 12h.010',
+  close: 'M6 6l12 12M18 6 6 18',
+  stack: 'M8 8h12v12H8zM4 16V4h12',
   heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
   dislike: 'M7 4v10M7 4h10l3 9a2 2 0 0 1-2 2h-4l1 4a2 2 0 0 1-3 1l-5-6H3V4z',
   comment: 'M12 3a9 9 0 0 1 0 18c-1.6 0-3-.4-4.300-1L3 21l1.200-4.500A9 9 0 0 1 12 3z',
@@ -33,6 +38,22 @@ const ICONS = {
   grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
 };
 export const icon = (name) => el('svg', { viewBox: '0 0 24 24', class: 'ico', 'aria-hidden': 'true' }, el('path', { d: ICONS[name] }));
+
+/** Caption text with #hashtags and @mentions as links. Everything stays a text node. */
+export function rich(text) {
+  return String(text).split(/((?<![\p{L}\p{N}_@.])[#@][\p{L}\p{N}_.]+)/u).map((part) => {
+    const tag = /^#([\p{L}\p{N}_]+)(.*)$/u.exec(part);
+    if (tag) return [el('a', { href: `#/tag/${encodeURIComponent(tag[1])}` }, `#${tag[1]}`), tag[2]];
+    const name = /^@([a-zA-Z0-9_.]{3,24}?)(\.*)$/.exec(part);
+    if (name) return [el('a', { href: `#/u/${name[1].toLowerCase()}` }, `@${name[1]}`), name[2]];
+    return part;
+  }).flat();
+}
+export function ago(ms) {
+  const s = Math.max(1, Math.floor((Date.now() - ms) / 1000));
+  for (const [size, unit] of [[604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm']]) if (s >= size) return `${Math.floor(s / size)}${unit}`;
+  return `${s}s`;
+}
 
 export async function api(method, url, body) {
   const init = { method, headers: { 'X-Velt': '1' }, credentials: 'same-origin' };

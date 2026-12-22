@@ -415,6 +415,68 @@ async function main() {
   // Published AWS SigV4 query-signing example.
   const signed = presign({ method: 'GET', host: 'examplebucket.s3.amazonaws.com', pathname: '/test.txt', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', region: 'us-east-1', expires: 86400, date: new Date('2013-05-24T00:00:00Z') });
   check('presigner matches the AWS reference signature', signed.endsWith('X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404'), signed);
+  section('Posts, stories and social features');
+  await admin.put('/api/admin/settings', { rl_upload: 100 });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const nina = client('10.8.0.1'), omar = client('10.8.0.2'), pia = client('10.8.0.3');
+  await reg(nina, 'nina'); await reg(omar, 'omar'); await reg(pia, 'pia');
+  const post = await nina.post('/api/uploads', { kind: 'photo', caption: 'sunset #Beach with @omar', size: png.length * 2, filename: 'a.jpg' });
+  const pid = post.data.id;
+  check('publish needs a photo', (await nina.post(`/api/uploads/${pid}/publish`)).status === 400);
+  await nina.put(`/api/uploads/${pid}/photo`, png);
+  check('second carousel photo accepted', (await nina.put(`/api/uploads/${pid}/photo`, png)).data.count === 2);
+  check('non-image refused as a photo', (await nina.put(`/api/uploads/${pid}/photo`, video)).status === 415);
+  await nina.post(`/api/uploads/${pid}/publish`);
+  const photo = (await omar.get(`/api/videos/${pid}`)).data.video;
+  check('photo post has two images', photo.kind === 'photo' && photo.images.length === 2 && (await omar.get(photo.images[1])).headers.get('content-type') === 'image/png', photo);
+  check('mention notifies', (await omar.get('/api/notifications')).data.notifications.some((n) => n.type === 'mention'));
+  check('hashtag page finds it, exact tag only', (await omar.get('/api/tags/beach')).data.posts[0]?.id === pid && (await omar.get('/api/tags/bea')).data.posts.length === 0);
+  check('photos stay out of reels but show on home and explore', !(await omar.get('/api/feed')).data.videos.some((v) => v.id === pid)
+    && (await omar.get('/api/home')).data.posts.some((v) => v.id === pid) && (await omar.get('/api/explore')).data.posts.some((v) => v.id === pid));
+  await omar.post(`/api/videos/${pid}/view`);
+  check('photo views earn nothing', (await nina.get('/api/wallet')).data.ledger.length === 0);
+  check('owner edits caption, others cannot', (await nina.patch(`/api/videos/${pid}`, { caption: 'new #beach' })).data.caption === 'new #beach' && (await omar.patch(`/api/videos/${pid}`, { caption: 'x' })).status === 404);
+  await omar.put(`/api/videos/${pid}/save`, { saved: true });
+  check('saved posts are private to the saver', (await omar.get('/api/saved')).data.posts[0]?.id === pid && (await nina.get('/api/saved')).data.posts.length === 0);
+
+  const root = (await omar.post(`/api/videos/${pid}/comments`, { body: 'lovely' })).data.comment;
+  const reply = (await nina.post(`/api/videos/${pid}/comments`, { body: 'thanks', parentId: root.id })).data.comment;
+  check('replies thread under the comment', reply.parentId === root.id);
+  const liked = await pia.put(`/api/comments/${root.id}/like`, { liked: true, likes: 500 });
+  check('comment like counts once', liked.data.likes === 1 && (await pia.put(`/api/comments/${root.id}/like`, { liked: true })).data.likes === 1);
+  await omar.del(`/api/comments/${root.id}`);
+  check('deleting a comment takes its replies', (await nina.get(`/api/videos/${pid}/comments`)).data.comments.length === 0 && (await nina.get(`/api/videos/${pid}`)).data.video.comments === 0);
+
+  await nina.patch('/api/profile', { private: true });
+  const locked = (await pia.get('/api/users/nina')).data;
+  check('private account hides posts from strangers', locked.locked && locked.videos.length === 0 && (await pia.get(`/api/videos/${pid}`)).status === 404 && (await pia.get(photo.images[0])).status === 404);
+  check('private posts stay out of explore, tags and search', !(await pia.get('/api/explore')).data.posts.some((v) => v.id === pid)
+    && (await pia.get('/api/tags/beach')).data.posts.length === 0 && (await pia.get('/api/search?q=beach')).data.videos.length === 0);
+  const asked = await omar.post('/api/users/nina/follow');
+  check('follow becomes a request', asked.data.requested === true && asked.data.following === false && (await omar.get(`/api/videos/${pid}`)).status === 404);
+  check('only the owner can confirm it', (await pia.post('/api/follow-requests/omar', { accept: true })).status === 404);
+  await nina.post('/api/follow-requests/omar', { accept: true });
+  check('approved follower sees the posts', (await omar.get(`/api/videos/${pid}`)).status === 200 && (await nina.get('/api/users/nina/followers')).data.users[0].username === 'omar');
+  check('follower lists of private accounts are hidden', (await pia.get('/api/users/nina/followers')).status === 403);
+
+  const st = (await nina.post('/api/uploads', { kind: 'story', size: png.length, filename: 's.png' })).data.id;
+  check('story uploads', (await nina.put(`/api/uploads/${st}/file`, png)).status === 200);
+  check('followers see the story tray, strangers do not', (await omar.get('/api/stories')).data.tray.some((t) => t.user.username === 'nina' && t.unseen)
+    && (await pia.get('/api/stories/nina')).status === 404 && (await pia.get(`/media/video/${st}`)).status === 404);
+  check('stories are not posts', !(await omar.get('/api/home')).data.posts.some((v) => v.id === st) && (await omar.get('/api/users/nina')).data.posts === 1
+    && (await omar.put(`/api/videos/${st}/reaction`, { kind: 'like' })).status === 403);
+  await omar.post(`/api/stories/${st}/seen`);
+  check('only the owner sees who watched', (await nina.get(`/api/stories/${st}/viewers`)).data.users[0]?.username === 'omar' && (await omar.get(`/api/stories/${st}/viewers`)).status === 403);
+  await omar.post('/api/chats/pia', { videoId: pid, body: '' });
+  check('sharing a private post does not leak it', (await pia.get('/api/chats/omar')).data.messages.at(-1).post.unavailable === true);
+  await omar.post('/api/chats/nina', { videoId: st, body: 'nice story' });
+  check('story reply arrives as a message', (await nina.get('/api/chats/omar')).data.messages.at(-1).post.id === st);
+  check('story can be reported', (await omar.post('/api/reports', { targetType: 'video', targetId: st, reason: 'other' })).status === 200);
+  db.prepare('UPDATE videos SET expires_at=1 WHERE id=?').run(st);
+  check('story disappears after 24 hours', (await omar.get('/api/stories')).data.tray.every((t) => t.user.username !== 'nina') && (await omar.get(`/media/video/${st}`)).status === 404);
+  await nina.patch('/api/profile', { private: false });
+  check('suggestions skip people already followed', (await omar.get('/api/suggestions')).data.users.every((u) => !['nina', 'omar'].includes(u.username)));
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

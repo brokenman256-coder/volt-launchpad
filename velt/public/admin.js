@@ -26,7 +26,7 @@ const videoActions = (v) => el('div', { class: 'row wrap' },
   v.status === 'active' ? btn(v.featured ? 'Unfeature' : 'Feature', async () => { await api('POST', `/api/admin/videos/${v.id}/feature`, { featured: !v.featured }); await done('Saved'); }, 'ghost') : null,
   btn('± Likes', () => adjust('video', v.id, 'likes'), 'ghost'), btn('± Dislikes', () => adjust('video', v.id, 'dislikes'), 'ghost'));
 const videoTable = (videos) => table(['Id', 'Creator', 'Caption', 'State', 'Likes', 'Dislikes', 'Views', 'Actions'],
-  videos.map((v) => [v.id, `@${v.creator.username}`, v.caption, v.status + (v.featured ? ' ★' : '') + (v.ai ? ' · AI' : ''), v.likes, v.dislikes, v.views, videoActions(v)]));
+  videos.map((v) => [v.id, `@${v.creator.username}`, `${v.kind === 'video' ? 'reel' : v.kind}: ${v.caption}`, v.status + (v.featured ? ' ★' : '') + (v.ai ? ' · AI' : ''), v.likes, v.dislikes, v.views, videoActions(v)]));
 
 const userActions = (u) => el('div', { class: 'row wrap' },
   el('a', { href: `#users/${u.id}` }, 'Open'),
@@ -45,7 +45,7 @@ const views = {
     show('Overview',
       o.proxyWarning ? el('div', { class: 'card warn' }, el('strong', {}, 'Velt is behind a proxy or tunnel but does not trust it. '), 'All visitors look like one IP, so the security bot will ban real people. Stop Velt, set VELT_TRUST_PROXY=1 and start it again.') : null,
       o.cloudflare ? null : el('div', { class: 'card warn' }, el('strong', {}, 'Cloudflare not connected. '), 'Videos are stored and played from this computer. ', el('a', { href: '#cloudflare' }, 'Set it up')),
-      el('div', { class: 'cards' }, tile('Users', o.users, '#users'), tile('Videos', o.videos, '#videos'), tile('Comments', o.comments, '#comments'), tile('Messages', o.messages, '#overview'),
+      el('div', { class: 'cards' }, tile('Users', o.users, '#users'), tile('Posts & stories', o.videos, '#videos'), tile('Comments', o.comments, '#comments'), tile('Messages', o.messages, '#overview'),
         tile('Open reports', o.openReports, '#reports'), tile('Review requests', o.openReviews, '#reviews'), tile('Pending payouts', o.pendingPayouts, '#payouts'),
         tile('Available balances', usd(o.totalAvailable), '#users'), tile('Locked balances', usd(o.totalLocked), '#payouts')));
   },
@@ -105,7 +105,7 @@ const views = {
           el('p', {}, 'Reporter: ', el('a', { href: `#users/${r.reporter.id}` }, `@${r.reporter.username}`), ' · Reported: ', el('a', { href: `#users/${r.targetUser.id}` }, `@${r.targetUser.username}`)),
           el('p', {}, `Note: ${r.note || 'none'}`),
           el('h3', {}, `Reported ${r.targetType} (as reported)`), el('blockquote', {}, r.snapshot),
-          r.targetType === 'video' ? el('video', { src: `/media/video/${r.targetId}`, controls: true, class: 'preview' }) : null,
+          r.targetType === 'video' && content ? (content.mime?.startsWith('image/') ? el('img', { src: `/media/video/${r.targetId}`, class: 'preview', alt: 'Reported photo' }) : el('video', { src: `/media/video/${r.targetId}`, controls: true, class: 'preview' })) : null,
           content?.body ? el('p', {}, `Current text: ${content.body}`) : null,
           ['open', 'in_review'].includes(r.status)
             ? el('div', { class: 'row wrap' }, close('remove', r.targetType === 'user' ? 'Clear profile content' : 'Remove content'), close('ban', 'Ban user'), close('action_taken', 'Mark action taken'), close('dismiss', 'Dismiss'))

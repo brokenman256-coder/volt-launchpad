@@ -1,6 +1,7 @@
 // Shared read models: visibility, counts and video cards.
 import { get, all, run, now } from './db.js';
-import { publicUser, userById, fail } from './util.js';
+import { publicUser, userById, userByName, fail } from './util.js';
+import { notify } from './notify.js';
 import { playbackUrl } from './cloudflare.js';
 
 export const isAdmin = (u) => u?.role === 'admin';
@@ -27,13 +28,20 @@ export const followerCount = (userId) => Math.max(0,
   get('SELECT COUNT(*) n FROM follows f JOIN users u ON u.id=f.follower_id AND u.banned_at IS NULL WHERE f.followee_id=?', userId).n +
   adjustment('user', userId, 'followers'));
 
+export const follows = (a, b) => !!get('SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?', a, b);
+
+/** Private accounts show their posts to approved followers only. */
+export const canSeeOwner = (owner, viewer) =>
+  isAdmin(viewer) || viewer?.id === owner.id || !owner.is_private || !!(viewer && follows(viewer.id, owner.id));
+
 export function canSeeVideo(v, viewer) {
   if (!v || v.status === 'uploading') return false;
   if (isAdmin(viewer)) return true;
   if (v.status === 'deleted') return false;
   if (viewer && viewer.id === v.user_id) return true;
   const owner = userById(v.user_id);
-  return v.status === 'active' && !owner.banned_at && !blockedEither(viewer?.id, v.user_id);
+  if (v.kind === 'story' && v.expires_at < now()) return false;
+  return v.status === 'active' && !owner.banned_at && !blockedEither(viewer?.id, v.user_id) && canSeeOwner(owner, viewer);
 }
 
 export function videoFor(id, viewer) {
@@ -46,21 +54,55 @@ export function videoCard(v, viewer) {
   const owner = userById(v.user_id);
   const local = `/media/video/${v.id}`;
   const remote = playbackUrl(v);
+  const parts = v.kind === 'photo' ? all('SELECT position FROM post_media WHERE video_id=? ORDER BY position', v.id) : [];
   return {
-    id: v.id, caption: v.caption, ai: !!v.is_ai, createdAt: v.created_at, status: v.status, featured: !!v.featured,
-    src: remote || local, fallbackSrc: local, ...videoCounts(v.id),
+    id: v.id, kind: v.kind, mime: v.mime, caption: v.caption, ai: !!v.is_ai, createdAt: v.created_at, status: v.status, featured: !!v.featured,
+    src: remote || local, fallbackSrc: local, images: parts.map((p) => `${local}?n=${p.position}`), ...videoCounts(v.id),
     creator: publicUser(owner),
     myReaction: viewer ? get('SELECT kind FROM reactions WHERE user_id=? AND video_id=?', viewer.id, v.id)?.kind ?? null : null,
-    following: viewer ? !!get('SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?', viewer.id, v.user_id) : false,
+    following: viewer ? follows(viewer.id, v.user_id) : false,
+    saved: viewer ? !!get('SELECT 1 FROM saves WHERE user_id=? AND video_id=?', viewer.id, v.id) : false,
     mine: viewer?.id === v.user_id,
   };
 }
 
-/** SQL fragment: videos anyone may browse, minus blocks with the viewer. */
-export const LISTABLE = `v.status='active' AND u.banned_at IS NULL AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=v.user_id) OR (b.blocker_id=v.user_id AND b.blocked_id=?))`;
-export const listVideos = (viewer, where, params, limit, offset = 0) =>
-  all(`SELECT v.* FROM videos v JOIN users u ON u.id=v.user_id WHERE ${LISTABLE} ${where} LIMIT ? OFFSET ?`,
-    viewer?.id ?? 0, viewer?.id ?? 0, ...params, limit, offset).map((v) => videoCard(v, viewer));
+/** SQL fragment: posts this viewer may browse (no stories, blocks or other people's private accounts). */
+export const LISTABLE = `v.status='active' AND v.kind<>'story' AND u.banned_at IS NULL
+  AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=v.user_id) OR (b.blocker_id=v.user_id AND b.blocked_id=?))
+  AND (?=1 OR u.is_private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.followee_id=u.id))`;
+export const listVideos = (viewer, where, params, limit, offset = 0) => {
+  const me = viewer?.id ?? 0;
+  return all(`SELECT v.* FROM videos v JOIN users u ON u.id=v.user_id WHERE ${LISTABLE} ${where} LIMIT ? OFFSET ?`,
+    me, me, isAdmin(viewer) ? 1 : 0, me, me, ...params, limit, offset).map((v) => videoCard(v, viewer));
+};
+
+/** Deleting a comment takes its replies with it; they share a timestamp so a restore brings them back. */
+export function deleteComment(c, byId, ip) {
+  const t = now();
+  const owner = get('SELECT user_id FROM videos WHERE id=?', c.video_id).user_id;
+  for (const row of [c, ...all('SELECT * FROM comments WHERE parent_id=? AND deleted_at IS NULL', c.id)]) {
+    run('UPDATE comments SET deleted_at=?, deleted_by=? WHERE id=?', t, byId, row.id);
+    addEvent(owner, row.user_id, 'uncomment', ip, c.video_id);
+  }
+}
+export function restoreComment(id) {
+  const c = get('SELECT * FROM comments WHERE id=?', id);
+  const owner = get('SELECT user_id FROM videos WHERE id=?', c.video_id).user_id;
+  for (const row of [c, ...all('SELECT * FROM comments WHERE parent_id=? AND deleted_at=?', id, c.deleted_at)]) {
+    run('UPDATE comments SET deleted_at=NULL, deleted_by=NULL WHERE id=?', row.id);
+    addEvent(owner, row.user_id, 'comment', 'admin', c.video_id);
+  }
+}
+
+/** Notify people @mentioned in a caption or comment, only if they may see the post. */
+export function notifyMentions(body, actor, video, skip = []) {
+  const names = [...new Set([...body.matchAll(/(?:^|[^\w@.])@([a-zA-Z0-9_.]{3,24})/g)].map((m) => m[1].replace(/\.+$/, '').toLowerCase()))].slice(0, 10);
+  for (const name of names) {
+    const u = userByName(name);
+    if (!u || u.banned_at || skip.includes(u.id) || blockedEither(actor.id, u.id) || !canSeeVideo(video, u)) continue;
+    notify(u.id, 'mention', `@${actor.username} mentioned you`, { actorId: actor.id, link: `#/v/${video.id}` });
+  }
+}
 
 export const addEvent = (creatorId, actorId, type, ip, videoId = null) =>
   run('INSERT INTO events(creator_id,actor_id,video_id,type,ip,created_at) VALUES(?,?,?,?,?,?)', creatorId, actorId, videoId, type, ip, now());

@@ -4,14 +4,14 @@ import { get, all, run, tx, now } from '../db.js';
 import { fail, text, reasonText, int, userById, publicUser } from '../util.js';
 import { rateLimit, banUser, unbanUser } from '../security.js';
 import { notify, notifyAdmins, audit } from '../notify.js';
-import { canSeeVideo, addEvent } from '../social.js';
+import { canSeeVideo, deleteComment, restoreComment } from '../social.js';
 
 export const REASONS = ['spam', 'fake likes or followers', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'other'];
 
 function target(type, id, viewer) {
   if (type === 'video') {
     const v = get('SELECT * FROM videos WHERE id=?', id);
-    if (canSeeVideo(v, viewer)) return { userId: v.user_id, snapshot: v.caption || `Video #${v.id}` };
+    if (canSeeVideo(v, viewer)) return { userId: v.user_id, snapshot: v.caption || `${v.kind} #${v.id}` };
   } else if (type === 'comment') {
     const c = get('SELECT * FROM comments WHERE id=? AND deleted_at IS NULL', id);
     if (c && canSeeVideo(get('SELECT * FROM videos WHERE id=?', c.video_id), viewer)) return { userId: c.user_id, snapshot: c.body };
@@ -96,8 +96,7 @@ export function removeContent(type, id, adminId, reason, action = 'remove') {
   } else if (type === 'comment') {
     const c = get('SELECT * FROM comments WHERE id=? AND deleted_at IS NULL', id) || fail(409, 'That comment is already removed');
     userId = c.user_id;
-    run('UPDATE comments SET deleted_at=?, deleted_by=? WHERE id=?', t, adminId, id);
-    addEvent(get('SELECT user_id FROM videos WHERE id=?', c.video_id).user_id, c.user_id, 'uncomment', 'admin', c.video_id);
+    deleteComment(c, adminId, 'admin');
   } else if (type === 'message') {
     const m = get('SELECT * FROM messages WHERE id=? AND removed_at IS NULL', id) || fail(409, 'That message is already removed');
     userId = m.from_id;
@@ -116,11 +115,8 @@ export function removeContent(type, id, adminId, reason, action = 'remove') {
 
 export function restoreRemoval(r, adminId, reason) {
   if (r.target_type === 'video') run('UPDATE videos SET status=? WHERE id=?', r.previous || 'active', r.target_id);
-  else if (r.target_type === 'comment') {
-    const c = get('SELECT * FROM comments WHERE id=?', r.target_id);
-    run('UPDATE comments SET deleted_at=NULL, deleted_by=NULL WHERE id=?', r.target_id);
-    addEvent(get('SELECT user_id FROM videos WHERE id=?', c.video_id).user_id, c.user_id, 'comment', 'admin', c.video_id);
-  } else if (r.target_type === 'message') run('UPDATE messages SET removed_at=NULL WHERE id=?', r.target_id);
+  else if (r.target_type === 'comment') restoreComment(r.target_id);
+  else if (r.target_type === 'message') run('UPDATE messages SET removed_at=NULL WHERE id=?', r.target_id);
   else {
     const p = JSON.parse(r.previous);
     run('UPDATE users SET bio=?, avatar=?, website=? WHERE id=?', p.bio, p.avatar, p.website, r.target_id);
@@ -146,7 +142,7 @@ route('GET', '/api/admin/reports/:id', { auth: 'admin' }, ({ params }) => {
   run("UPDATE reports SET status='in_review' WHERE id=? AND status='open'", id);
   const r = get('SELECT * FROM reports WHERE id=?', id) || fail(404, 'Report not found');
   let content = null;
-  if (r.target_type === 'video') content = get('SELECT id,caption,status FROM videos WHERE id=?', r.target_id);
+  if (r.target_type === 'video') content = get('SELECT id,caption,status,kind,mime FROM videos WHERE id=?', r.target_id);
   if (r.target_type === 'comment') content = get('SELECT id,body,video_id AS videoId,deleted_at AS removedAt FROM comments WHERE id=?', r.target_id);
   if (r.target_type === 'message') content = get('SELECT id,body,removed_at AS removedAt FROM messages WHERE id=?', r.target_id);
   if (r.target_type === 'user') content = get('SELECT id,username,bio,website FROM users WHERE id=?', r.target_id);

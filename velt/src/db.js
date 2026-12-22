@@ -100,6 +100,20 @@ CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN SE
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT,'audit log is append-only'); END;
 `);
 
+// Added after the first release. Additive only, so an existing data/app.db upgrades in place.
+for (const [table, column, type] of [
+  ['videos', 'kind', "TEXT NOT NULL DEFAULT 'video'"], // video (reel) | photo | story
+  ['videos', 'expires_at', 'INTEGER'], ['users', 'is_private', 'INTEGER NOT NULL DEFAULT 0'],
+  ['comments', 'parent_id', 'INTEGER'], ['messages', 'video_id', 'INTEGER'],
+]) if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+db.exec(`
+CREATE TABLE IF NOT EXISTS post_media(video_id INTEGER NOT NULL, position INTEGER NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(video_id, position));
+CREATE TABLE IF NOT EXISTS follow_requests(follower_id INTEGER NOT NULL, followee_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(follower_id, followee_id));
+CREATE TABLE IF NOT EXISTS saves(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
+CREATE TABLE IF NOT EXISTS comment_likes(user_id INTEGER NOT NULL, comment_id INTEGER NOT NULL, ip TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, comment_id));
+CREATE TABLE IF NOT EXISTS story_views(story_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+`);
+
 export const now = () => Date.now();
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 export const get = (sql, ...p) => db.prepare(sql).get(...p);

@@ -1,17 +1,24 @@
 // Direct messages, notifications and the live event stream.
 import { route } from '../http.js';
 import { get, all, run, now } from '../db.js';
-import { fail, text, userByName, userById, publicUser } from '../util.js';
+import { fail, text, int, userByName, userById, publicUser } from '../util.js';
 import { clientIp } from '../auth.js';
 import { rateLimit, record } from '../security.js';
 import { notify } from '../notify.js';
 import { push, subscribe } from '../events.js';
-import { blockedEither } from '../social.js';
+import { blockedEither, canSeeVideo, videoFor } from '../social.js';
 
-const msg = (m, me) => ({ id: m.id, body: m.removed_at ? null : m.body, removed: !!m.removed_at, mine: m.from_id === me, createdAt: m.created_at });
+/** A shared post is shown only to someone who is allowed to see it. */
+function shared(id, viewerId) {
+  if (!id) return null;
+  const v = get('SELECT * FROM videos WHERE id=?', id);
+  if (!canSeeVideo(v, userById(viewerId))) return { unavailable: true };
+  return { id: v.id, kind: v.kind, mime: v.mime, username: userById(v.user_id).username };
+}
+const msg = (m, me) => ({ id: m.id, body: m.removed_at ? null : m.body, removed: !!m.removed_at, mine: m.from_id === me, createdAt: m.created_at, post: m.removed_at ? null : shared(m.video_id, me) });
 
-function send(fromId, toId, body, ip) {
-  const id = Number(run('INSERT INTO messages(from_id,to_id,body,created_at) VALUES(?,?,?,?)', fromId, toId, body, now()).lastInsertRowid);
+function send(fromId, toId, body, ip, videoId = null) {
+  const id = Number(run('INSERT INTO messages(from_id,to_id,body,created_at,video_id) VALUES(?,?,?,?,?)', fromId, toId, body, now(), videoId).lastInsertRowid);
   record('chat', fromId, ip, toId);
   const m = get('SELECT * FROM messages WHERE id=?', id);
   const from = userById(fromId);
@@ -53,8 +60,9 @@ route('POST', '/api/chats/:name', { auth: 'user' }, ({ req, user, params, body }
   if (!other || other.id === user.id || other.banned_at) fail(404, 'User not found');
   if (blockedEither(user.id, other.id)) fail(403, 'You cannot message this account');
   rateLimit('chat', user.id, 60_000);
-  const content = text(body.body, { name: 'Message', min: 1, max: 2000 });
-  const m = send(user.id, other.id, content, clientIp(req));
+  const post = body.videoId ? videoFor(int(body.videoId, 'videoId'), user) : null;
+  const content = text(body.body, { name: 'Message', min: post ? 0 : 1, max: 2000 });
+  const m = send(user.id, other.id, content, clientIp(req), post?.id ?? null);
   if (other.is_bot) botReply(other, user.id, content);
   return { message: msg(m, user.id) };
 });

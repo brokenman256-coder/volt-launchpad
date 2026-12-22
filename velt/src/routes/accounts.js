@@ -9,10 +9,10 @@ import { hashPassword, verifyPassword, startSession, endSession, readSession, cl
 import { rateLimit, checkSignup, checkFailedLogin, checkEngagement, loginBlocked } from '../security.js';
 import { setting } from '../settings.js';
 import { notify } from '../notify.js';
-import { followerCount, blockedEither, listVideos, videoCard, addEvent, isAdmin } from '../social.js';
+import { followerCount, blockedEither, listVideos, videoCard, addEvent, isAdmin, follows, canSeeOwner } from '../social.js';
 import { sniffImage } from '../media.js';
 
-const me = (u) => u && ({ ...publicUser(u), bio: u.bio, website: u.website, role: u.role });
+const me = (u) => u && ({ ...publicUser(u), bio: u.bio, website: u.website, role: u.role, private: !!u.is_private });
 
 export async function createUser({ name, displayName, password, ip, role = 'user' }) {
   const handle = username(name);
@@ -34,6 +34,7 @@ route('GET', '/api/bootstrap', {}, ({ req }) => {
     me: s ? me(s.user) : null, appealOnly: !!s?.appealOnly,
     unreadMessages: unread('SELECT COUNT(*) n FROM messages WHERE to_id=? AND read_at IS NULL AND removed_at IS NULL'),
     unreadNotifications: unread('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND read_at IS NULL'),
+    followRequests: unread('SELECT COUNT(*) n FROM follow_requests r JOIN users u ON u.id=r.follower_id AND u.banned_at IS NULL WHERE r.followee_id=?'),
   };
 });
 
@@ -114,7 +115,23 @@ export async function saveAvatar(req, userId) {
   return name;
 }
 
-route('PATCH', '/api/profile', { auth: 'user' }, ({ user, body }) => (updateProfile(user.id, body), { ok: true }));
+function addFollow(follower, target, ip) {
+  tx(() => {
+    run('DELETE FROM follow_requests WHERE follower_id=? AND followee_id=?', follower.id, target.id);
+    if (run('INSERT OR IGNORE INTO follows(follower_id,followee_id,ip,created_at) VALUES(?,?,?,?)', follower.id, target.id, ip, now()).changes)
+      addEvent(target.id, follower.id, 'follow', ip);
+  });
+}
+
+route('PATCH', '/api/profile', { auth: 'user' }, ({ req, user, body }) => {
+  updateProfile(user.id, body);
+  if (typeof body.private === 'boolean') {
+    run('UPDATE users SET is_private=? WHERE id=?', body.private ? 1 : 0, user.id);
+    // Going public approves everyone who was waiting.
+    if (!body.private) for (const r of all('SELECT follower_id FROM follow_requests WHERE followee_id=?', user.id)) addFollow({ id: r.follower_id }, user, clientIp(req));
+  }
+  return { ok: true };
+});
 route('PUT', '/api/profile/avatar', { auth: 'user', raw: true }, async ({ req, user }) => {
   rateLimit('upload', `avatar:${user.id}`, 3600_000);
   return { avatar: await saveAvatar(req, user.id) };
@@ -127,39 +144,57 @@ function visibleUser(name, viewer) {
   return u;
 }
 
+const hasStory = (u, viewer) => canSeeOwner(u, viewer) && !!get("SELECT 1 FROM videos WHERE user_id=? AND kind='story' AND status='active' AND expires_at>?", u.id, now());
+
 route('GET', '/api/users/:name', {}, ({ user, params }) => {
   const u = visibleUser(params.name, user);
   const blockedByMe = !!(user && get('SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?', user.id, u.id));
   if (!isAdmin(user) && user && !blockedByMe && blockedEither(user.id, u.id)) fail(404, 'User not found');
   const own = user?.id === u.id;
   const videos = own
-    ? all("SELECT * FROM videos WHERE user_id=? AND status IN ('active','hidden') ORDER BY id DESC", u.id).map((v) => videoCard(v, user))
+    ? all("SELECT * FROM videos WHERE user_id=? AND status IN ('active','hidden') AND kind<>'story' ORDER BY id DESC", u.id).map((v) => videoCard(v, user))
     : listVideos(user, 'AND v.user_id=? ORDER BY v.id DESC', [u.id], 200);
   return {
-    user: { ...publicUser(u), bio: u.bio, website: u.website, banned: !!u.banned_at },
+    user: { ...publicUser(u), bio: u.bio, website: u.website, banned: !!u.banned_at, private: !!u.is_private },
     followers: followerCount(u.id),
     followingCount: get('SELECT COUNT(*) n FROM follows f JOIN users t ON t.id=f.followee_id AND t.banned_at IS NULL WHERE f.follower_id=?', u.id).n,
-    following: !!(user && get('SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?', user.id, u.id)),
+    posts: own ? videos.length : get("SELECT COUNT(*) n FROM videos WHERE user_id=? AND status='active' AND kind<>'story'", u.id).n,
+    following: !!(user && follows(user.id, u.id)),
+    requested: !!(user && get('SELECT 1 FROM follow_requests WHERE follower_id=? AND followee_id=?', user.id, u.id)),
+    locked: !canSeeOwner(u, user), hasStory: hasStory(u, user),
     blocked: blockedByMe, isMe: own, videos,
   };
 });
+
+function peopleOf(name, viewer, sql) {
+  const u = visibleUser(name, viewer);
+  if (!canSeeOwner(u, viewer) || blockedEither(viewer?.id, u.id)) fail(403, 'This account is private');
+  return { users: all(sql, u.id).filter((x) => !blockedEither(viewer?.id, x.id)).map((x) => ({ ...publicUser(x), following: !!(viewer && follows(viewer.id, x.id)) })) };
+}
+route('GET', '/api/users/:name/followers', {}, ({ user, params }) =>
+  peopleOf(params.name, user, 'SELECT u.* FROM follows f JOIN users u ON u.id=f.follower_id AND u.banned_at IS NULL WHERE f.followee_id=? ORDER BY f.created_at DESC LIMIT 500'));
+route('GET', '/api/users/:name/following', {}, ({ user, params }) =>
+  peopleOf(params.name, user, 'SELECT u.* FROM follows f JOIN users u ON u.id=f.followee_id AND u.banned_at IS NULL WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 500'));
 
 route('POST', '/api/users/:name/follow', { auth: 'user' }, ({ req, user, params }) => {
   const target = visibleUser(params.name, user);
   if (target.id === user.id) fail(400, 'You cannot follow yourself');
   if (target.banned_at || blockedEither(user.id, target.id)) fail(403, 'You cannot follow this account');
   const ip = clientIp(req);
-  if (!get('SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?', user.id, target.id)) {
+  const waiting = () => !!get('SELECT 1 FROM follow_requests WHERE follower_id=? AND followee_id=?', user.id, target.id);
+  if (!follows(user.id, target.id) && !waiting()) {
     // The security bot sees the attempt first; a tripped rule means nothing is stored.
     if (checkEngagement(user, ip, 'follow', target.id)) fail(403, 'Account banned by the security bot');
     rateLimit('follow', user.id, 60_000);
-    tx(() => {
-      run('INSERT INTO follows(follower_id,followee_id,ip,created_at) VALUES(?,?,?,?)', user.id, target.id, ip, now());
-      addEvent(target.id, user.id, 'follow', ip);
-    });
-    notify(target.id, 'follow', `@${user.username} followed you`, { actorId: user.id, link: `#/u/${user.username}` });
+    if (target.is_private) {
+      run('INSERT INTO follow_requests(follower_id,followee_id,created_at) VALUES(?,?,?)', user.id, target.id, now());
+      notify(target.id, 'follow_request', `@${user.username} asked to follow you`, { actorId: user.id, link: '#/requests' });
+    } else {
+      addFollow(user, target, ip);
+      notify(target.id, 'follow', `@${user.username} followed you`, { actorId: user.id, link: `#/u/${user.username}` });
+    }
   }
-  return { following: true, followers: followerCount(target.id) };
+  return { following: follows(user.id, target.id), requested: waiting(), followers: followerCount(target.id) };
 });
 
 route('DELETE', '/api/users/:name/follow', { auth: 'user' }, ({ req, user, params }) => {
@@ -167,10 +202,24 @@ route('DELETE', '/api/users/:name/follow', { auth: 'user' }, ({ req, user, param
   if (!target) fail(404, 'User not found');
   rateLimit('follow', user.id, 60_000);
   tx(() => {
+    run('DELETE FROM follow_requests WHERE follower_id=? AND followee_id=?', user.id, target.id);
     if (run('DELETE FROM follows WHERE follower_id=? AND followee_id=?', user.id, target.id).changes)
       addEvent(target.id, user.id, 'unfollow', clientIp(req));
   });
-  return { following: false, followers: followerCount(target.id) };
+  return { following: false, requested: false, followers: followerCount(target.id) };
+});
+
+route('GET', '/api/follow-requests', { auth: 'user' }, ({ user }) => ({
+  users: all('SELECT u.* FROM follow_requests r JOIN users u ON u.id=r.follower_id AND u.banned_at IS NULL WHERE r.followee_id=? ORDER BY r.created_at DESC', user.id).map(publicUser),
+}));
+route('POST', '/api/follow-requests/:name', { auth: 'user' }, ({ req, user, params, body }) => {
+  const from = userByName(params.name);
+  if (!from || !get('SELECT 1 FROM follow_requests WHERE follower_id=? AND followee_id=?', from.id, user.id)) fail(404, 'No such request');
+  if (body.accept) {
+    addFollow(from, user, clientIp(req));
+    notify(from.id, 'follow_accept', `@${user.username} accepted your follow request`, { actorId: user.id, link: `#/u/${user.username}` });
+  } else run('DELETE FROM follow_requests WHERE follower_id=? AND followee_id=?', from.id, user.id);
+  return { ok: true };
 });
 
 route('POST', '/api/users/:name/block', { auth: 'user' }, ({ req, user, params }) => {
@@ -178,6 +227,7 @@ route('POST', '/api/users/:name/block', { auth: 'user' }, ({ req, user, params }
   if (!target || target.id === user.id) fail(400, 'You cannot block that account');
   tx(() => {
     run('INSERT OR IGNORE INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)', user.id, target.id, now());
+    run('DELETE FROM follow_requests WHERE (follower_id=? AND followee_id=?) OR (follower_id=? AND followee_id=?)', user.id, target.id, target.id, user.id);
     for (const [a, b] of [[user.id, target.id], [target.id, user.id]])
       if (run('DELETE FROM follows WHERE follower_id=? AND followee_id=?', a, b).changes) addEvent(b, a, 'unfollow', clientIp(req));
   });
