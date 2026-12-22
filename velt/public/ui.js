@@ -1,6 +1,6 @@
 // Shared DOM helpers. User content only ever goes in as text nodes, never as HTML.
 export function el(tag, attrs = {}, ...children) {
-  const svg = ['svg', 'path', 'rect', 'line', 'text', 'g'].includes(tag);
+  const svg = ['svg', 'path', 'rect', 'line', 'text', 'g', 'circle'].includes(tag);
   const node = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === false || v === null || v === undefined) continue;
@@ -12,6 +12,27 @@ export function el(tag, attrs = {}, ...children) {
   for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c));
   return node;
 }
+
+const ICONS = {
+  home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5',
+  upload: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM12 8v8M8 12h8',
+  inbox: 'M21 3 3 10.5l7 3 3 7.5zM10 13.5 21 3',
+  bell: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
+  wallet: 'M4 6h14v3M4 6v13h17V9H4zM16 14h2',
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 4-6 8-6s8 2 8 6',
+  cases: 'M12 4v16M5 20h14M4 8h16M7 8l-3 6h6zM17 8l-3 6h6z',
+  admin: 'M12 3 20 6v6c0 5-4 8-8 9-4-1-8-4-8-9V6z',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  dislike: 'M7 4v10M7 4h10l3 9a2 2 0 0 1-2 2h-4l1 4a2 2 0 0 1-3 1l-5-6H3V4z',
+  comment: 'M12 3a9 9 0 0 1 0 18c-1.6 0-3-.4-4.300-1L3 21l1.200-4.500A9 9 0 0 1 12 3z',
+  flag: 'M5 21V4M5 4h12l-2 4 2 4H5',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
+  grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
+};
+export const icon = (name) => el('svg', { viewBox: '0 0 24 24', class: 'ico', 'aria-hidden': 'true' }, el('path', { d: ICONS[name] }));
 
 export async function api(method, url, body) {
   const init = { method, headers: { 'X-Velt': '1' }, credentials: 'same-origin' };

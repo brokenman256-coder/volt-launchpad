@@ -1,7 +1,8 @@
-import { el, api, toast, act, usd, when, field, table, ask, graphs } from './ui.js';
+import { el, api, toast, act, usd, when, field, table, ask, graphs, icon } from './ui.js';
 
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
+const topbar = document.getElementById('topbar');
 let state = {};
 let events = null;
 let cleanup = [];
@@ -28,20 +29,23 @@ function connect() {
 
 function links() {
   return [
-    ['#/', '▶', 'Feed'], ['#/search', '🔍', 'Search', 0, 'extra'], ['#/upload', '✚', 'Upload'],
-    ['#/inbox', '✉', 'Inbox', state.unreadMessages], ['#/notifications', '🔔', 'Alerts', state.unreadNotifications, 'extra'],
-    ['#/wallet', '💵', 'Wallet'], ['#/studio', '📈', 'Studio', 0, 'extra'], ['#/u/' + state.me.username, '👤', 'Profile'],
-    ['#/cases', '⚖', 'My cases', 0, 'extra'], ...(state.me.role === 'admin' ? [['/admin', '🛠', 'Admin', 0, 'extra']] : []),
+    ['#/', 'home', 'Feed'], ['#/search', 'search', 'Search'], ['#/upload', 'upload', 'Upload'], ['#/inbox', 'inbox', 'Inbox', state.unreadMessages],
+    ['#/notifications', 'bell', 'Alerts', state.unreadNotifications, 'extra'], ['#/wallet', 'wallet', 'Wallet'], ['#/studio', 'chart', 'Studio', 0, 'extra'],
+    ['#/cases', 'cases', 'My cases', 0, 'extra'], ['#/u/' + state.me.username, 'user', 'Profile'],
+    ...(state.me.role === 'admin' ? [['/admin', 'admin', 'Admin', 0, 'extra']] : []),
   ];
 }
-const navItem = ([href, icon, label, badge, extra]) => el('a', { href, class: `${(location.hash || '#/') === href ? 'on' : ''} ${extra || ''}` },
-  el('span', { class: 'icon' }, icon), el('span', { class: 'label' }, label), badge ? el('b', { class: 'badge' }, badge) : null);
+const navItem = ([href, name, label, badge, extra]) => el('a', { href, title: label, class: `${(location.hash || '#/') === href ? 'on' : ''} ${extra || ''}` },
+  name === 'user' && state.me ? avatar(state.me, 26) : icon(name), el('span', { class: 'label' }, label), badge ? el('b', { class: 'badge' }, badge) : null);
+const brand = () => el('a', { href: '#/', class: 'brand', 'aria-label': `${state.siteName} home` }, state.siteName);
 
 function drawNav() {
-  if (!state.me) return nav.replaceChildren(...[['#/', '▶', 'Feed'], ['#/search', '🔍', 'Search'], ['#/login', '👤', 'Log in'], ['#/register', '✚', 'Sign up']].map(navItem));
-  if (state.appealOnly) return nav.replaceChildren(navItem(['#/cases', '⚖', 'My cases']));
-  // Phones show five tabs plus "More"; wide screens list everything.
-  nav.replaceChildren(...links().map(navItem), navItem(['#/more', '≡', 'More', state.unreadNotifications, 'phone']));
+  topbar.replaceChildren(brand(), el('span', { class: 'grow' }),
+    ...(state.me && !state.appealOnly ? [['#/notifications', 'bell', 'Notifications', state.unreadNotifications], ['#/more', 'menu', 'More']].map(navItem) : []));
+  if (!state.me) return nav.replaceChildren(brand(), ...[['#/', 'home', 'Feed'], ['#/search', 'search', 'Search'], ['#/login', 'user', 'Log in'], ['#/register', 'upload', 'Sign up']].map(navItem));
+  if (state.appealOnly) return nav.replaceChildren(brand(), navItem(['#/cases', 'cases', 'My cases']));
+  // Phones: six icons at the thumb, the rest behind the menu in the top bar.
+  nav.replaceChildren(brand(), ...links().map(navItem));
 }
 
 const page = (title, ...children) => main.replaceChildren(el('div', { class: 'page' }, title ? el('h1', {}, title) : null, children));
@@ -77,8 +81,8 @@ function slide(video) {
   });
   const views = el('span', {}, `${video.views} views`);
   const likeN = el('small', {}, video.likes), dislikeN = el('small', {}, video.dislikes), commentN = el('small', {}, video.comments);
-  const likeB = el('button', { class: 'rail', 'aria-label': 'Like' }, el('span', {}, '♥'), likeN);
-  const dislikeB = el('button', { class: 'rail', 'aria-label': 'Dislike' }, el('span', {}, '👎'), dislikeN);
+  const likeB = el('button', { class: 'rail like', 'aria-label': 'Like' }, icon('heart'), likeN);
+  const dislikeB = el('button', { class: 'rail dislike', 'aria-label': 'Dislike' }, icon('dislike'), dislikeN);
   const paint = () => {
     likeB.classList.toggle('active', video.myReaction === 'like');
     dislikeB.classList.toggle('active', video.myReaction === 'dislike');
@@ -99,21 +103,23 @@ function slide(video) {
     toast(`Following @${video.creator.username}`);
   }) }, 'Follow');
   const node = el('article', { class: 'slide' },
-    player,
-    el('div', { class: 'meta' },
-      el('div', { class: 'row' }, avatar(video.creator, 36), userLink(video.creator), follow),
-      el('p', {}, video.caption),
-      el('div', { class: 'small' }, video.ai ? el('span', { class: 'tag' }, 'AI video') : null, video.featured ? el('span', { class: 'tag' }, 'Featured') : null,
-        video.status === 'hidden' ? el('span', { class: 'tag' }, 'Hidden by admin') : null, views)),
-    el('div', { class: 'actions' }, likeB, dislikeB,
-      el('button', { class: 'rail', 'aria-label': 'Comments', onclick: act(() => comments(video, commentN)) }, el('span', {}, '💬'), commentN),
+    el('div', { class: 'frame' },
+      player,
+      el('div', { class: 'meta' },
+        el('div', { class: 'row' }, el('span', { class: 'ring' }, avatar(video.creator, 32)), userLink(video.creator), follow),
+        el('p', {}, video.caption),
+        el('div', { class: 'small' }, video.ai ? el('span', { class: 'tag' }, 'AI video') : null, video.featured ? el('span', { class: 'tag' }, 'Featured') : null,
+          video.status === 'hidden' ? el('span', { class: 'tag' }, 'Hidden by admin') : null, views))),
+    el('div', { class: 'actions' }, likeB,
+      el('button', { class: 'rail', 'aria-label': 'Comments', onclick: act(() => comments(video, commentN)) }, icon('comment'), commentN),
+      dislikeB,
       video.mine
         ? el('button', { class: 'rail', 'aria-label': 'Delete video', onclick: act(async () => {
           if (!(await ask('Delete this video?', [], 'Delete'))) return;
           await api('DELETE', `/api/videos/${video.id}`);
           node.remove(); toast('Video deleted');
-        }) }, el('span', {}, '🗑'), el('small', {}, 'Delete'))
-        : el('button', { class: 'rail', 'aria-label': 'Report video', onclick: act(() => report('video', video.id)) }, el('span', {}, '⚑'), el('small', {}, 'Report'))));
+        }) }, icon('trash'), el('small', {}, 'Delete'))
+        : el('button', { class: 'rail', 'aria-label': 'Report video', onclick: act(() => report('video', video.id)) }, icon('flag'), el('small', {}, 'Report'))));
   return node;
 }
 
@@ -164,7 +170,8 @@ function player(videos, more) {
     feed.scrollBy({ top: e.key === 'ArrowDown' ? feed.clientHeight : -feed.clientHeight, behavior: 'smooth' });
   };
   addEventListener('keydown', key);
-  cleanup.push(() => { watcher.disconnect(); removeEventListener('keydown', key); feed.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); });
+  document.body.classList.add('reels');
+  cleanup.push(() => { document.body.classList.remove('reels'); watcher.disconnect(); removeEventListener('keydown', key); feed.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); });
   main.replaceChildren(feed);
   add(videos);
   return feed;
@@ -193,9 +200,9 @@ pages.v = async (id) => player([(await api('GET', `/api/videos/${id}`)).video]);
 
 function authForm(title, fields, submit, send, footer) {
   const inputs = Object.fromEntries(fields.map(([name, , type, auto]) => [name, el('input', { type, autocomplete: auto, required: name !== 'displayName' })]));
-  page(title, el('form', { class: 'card narrow', onsubmit: act(async () => {
+  page(null, el('div', { class: 'auth' }, el('div', { class: 'brand big-brand' }, state.siteName), el('h1', {}, title), el('form', { class: 'card', onsubmit: act(async () => {
     await send(Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])));
-  }) }, fields.map(([name, label]) => field(label, inputs[name])), el('button', {}, submit)), footer);
+  }) }, fields.map(([name, label]) => field(label, inputs[name])), el('button', {}, submit)), footer));
 }
 const ACCOUNT = [['username', 'Username', 'text', 'username'], ['displayName', 'Display name', 'text', 'name'], ['password', 'Password (8+ characters)', 'password', 'new-password']];
 
@@ -274,24 +281,29 @@ pages.upload = () => {
 pages.u = async (name) => {
   const p = await api('GET', `/api/users/${encodeURIComponent(name)}`);
   const u = p.user;
-  const toggle = (label, fn) => el('button', { onclick: act(async () => { if (needLogin()) return; await fn(); await render(); }) }, label);
+  const toggle = (label, fn) => el('button', { class: label === 'Follow' ? '' : 'ghost', onclick: act(async () => { if (needLogin()) return; await fn(); await render(); }) }, label);
+  const stat = (n, one, many) => el('div', {}, el('strong', {}, n), ' ', n === 1 ? one : many);
   page(null,
-    el('div', { class: 'profile' }, avatar(u, 88),
-      el('h1', {}, u.displayName, u.isBot ? el('span', { class: 'tag' }, 'BOT') : null, u.banned ? el('span', { class: 'tag' }, 'BANNED') : null),
-      el('div', { class: 'muted' }, `@${u.username}`),
-      el('div', {}, `${p.followers} followers · ${p.followingCount} following`),
-      el('p', {}, u.bio),
-      u.website ? el('a', { href: u.website, rel: 'noopener noreferrer nofollow', target: '_blank' }, u.website) : null,
-      el('div', { class: 'row center' }, p.isMe
-        ? [el('a', { class: 'button', href: '#/settings' }, 'Edit profile'), el('a', { class: 'button', href: '#/studio' }, 'Studio')]
+    el('header', { class: 'profile' },
+      el('span', { class: 'ring big-ring' }, avatar(u, 86)),
+      el('div', { class: 'who' },
+        el('h1', {}, u.username, u.isBot ? el('span', { class: 'tag' }, 'BOT') : null, u.banned ? el('span', { class: 'tag' }, 'BANNED') : null),
+        el('div', { class: 'stats' }, stat(p.videos.length, 'post', 'posts'), stat(p.followers, 'follower', 'followers'), stat(p.followingCount, 'following', 'following'))),
+      el('div', { class: 'about' },
+        el('strong', {}, u.displayName),
+        el('p', {}, u.bio),
+        u.website ? el('a', { href: u.website, rel: 'noopener noreferrer nofollow', target: '_blank' }, u.website) : null),
+      el('div', { class: 'row wrap buttons' }, p.isMe
+        ? [el('a', { class: 'button ghost', href: '#/settings' }, 'Edit profile'), el('a', { class: 'button ghost', href: '#/studio' }, 'Studio')]
         : [p.blocked ? null : toggle(p.following ? 'Unfollow' : 'Follow', () => api(p.following ? 'DELETE' : 'POST', `/api/users/${u.username}/follow`, {})),
-          el('a', { class: 'button', href: `#/chat/${u.username}` }, 'Message'),
+          el('a', { class: 'button ghost', href: `#/chat/${u.username}` }, 'Message'),
           u.isBot ? null : toggle('Tip', async () => {
             const v = await ask(`Tip @${u.username}`, [{ name: 'amount', label: 'Amount in dollars', required: true }], 'Send tip');
             if (v) { await api('POST', '/api/wallet/tip', { to: u.username, amount: v.amount }); toast('Tip sent'); }
           }),
           toggle(p.blocked ? 'Unblock' : 'Block', () => api(p.blocked ? 'DELETE' : 'POST', `/api/users/${u.username}/block`, {})),
-          el('button', { class: 'ghost', onclick: act(() => report('user', u.id)) }, '⚑ Report')])),
+          el('button', { class: 'ghost', onclick: act(() => report('user', u.id)) }, 'Report')])),
+    el('div', { class: 'tabline' }, icon('grid'), 'Videos'),
     p.videos.length ? grid(p.videos) : el('p', { class: 'muted center' }, 'No videos yet.'));
 };
 
@@ -426,8 +438,8 @@ pages.cases = async () => {
 
 pages.more = () => {
   if (needLogin()) return;
-  page('More', el('div', { class: 'list' }, links().filter((l) => l[4]).map(([href, icon, label, badge]) =>
-    el('a', { class: 'row item', href }, el('span', {}, icon), el('span', { class: 'grow' }, label), badge ? el('b', { class: 'badge' }, badge) : null))));
+  page('More', el('div', { class: 'list' }, links().filter((l) => l[4]).map(([href, name, label, badge]) =>
+    el('a', { class: 'row item', href }, icon(name), el('span', { class: 'grow' }, label), badge ? el('b', { class: 'badge' }, badge) : null))));
 };
 
 async function render() {
@@ -448,5 +460,5 @@ async function render() {
 
 addEventListener('hashchange', render);
 // Tapping the tab you are already on reloads it.
-nav.addEventListener('click', (e) => { if (e.target.closest('a')?.getAttribute('href') === (location.hash || '#/')) render(); });
+for (const bar of [nav, topbar]) bar.addEventListener('click', (e) => { if (e.target.closest('a')?.getAttribute('href') === (location.hash || '#/')) render(); });
 render();
