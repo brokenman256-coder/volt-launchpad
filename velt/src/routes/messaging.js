@@ -6,14 +6,14 @@ import { clientIp } from '../auth.js';
 import { rateLimit, record } from '../security.js';
 import { notify } from '../notify.js';
 import { push, subscribe } from '../events.js';
-import { blockedEither, canSeeVideo, videoFor } from '../social.js';
+import { blockedEither, canSeeVideo, videoFor, lockOf } from '../social.js';
 
 /** A shared post is shown only to someone who is allowed to see it. */
 function shared(id, viewerId) {
   if (!id) return null;
   const v = get('SELECT * FROM videos WHERE id=?', id);
   if (!canSeeVideo(v, userById(viewerId))) return { unavailable: true };
-  return { id: v.id, kind: v.kind, mime: v.mime, username: userById(v.user_id).username };
+  return { id: v.id, kind: v.kind, mime: v.mime, username: userById(v.user_id).username, locked: !!lockOf(v, userById(viewerId)) };
 }
 const msg = (m, me) => ({ id: m.id, body: m.removed_at ? null : m.body, removed: !!m.removed_at, mine: m.from_id === me, createdAt: m.created_at, post: m.removed_at ? null : shared(m.video_id, me) });
 

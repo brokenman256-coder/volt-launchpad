@@ -44,6 +44,17 @@ export function canSeeVideo(v, viewer) {
   return v.status === 'active' && !owner.banned_at && !blockedEither(viewer?.id, v.user_id) && canSeeOwner(owner, viewer);
 }
 
+export const MOODS = ['fire', 'lol', 'wow', 'aww'];
+
+/** Why this viewer cannot open the content yet: 'capsule' (not time), 'price' (not paid) or null. */
+export function lockOf(v, viewer) {
+  if (isAdmin(viewer) || viewer?.id === v.user_id) return null;
+  if (v.opens_at > now()) return 'capsule';
+  if (v.price_cents > 0 && !(viewer && get('SELECT 1 FROM unlocks WHERE user_id=? AND video_id=?', viewer.id, v.id))) return 'price';
+  return null;
+}
+export const requireUnlocked = (v, viewer) => { if (lockOf(v, viewer)) fail(403, 'This post is locked'); };
+
 export function videoFor(id, viewer) {
   const v = get('SELECT * FROM videos WHERE id=?', id);
   if (!canSeeVideo(v, viewer)) fail(404, 'Video not found');
@@ -54,13 +65,18 @@ export function videoCard(v, viewer) {
   const owner = userById(v.user_id);
   const local = `/media/video/${v.id}`;
   const remote = playbackUrl(v);
-  const parts = v.kind === 'photo' ? all('SELECT position FROM post_media WHERE video_id=? ORDER BY position', v.id) : [];
+  const lock = lockOf(v, viewer);
+  const parts = v.kind === 'photo' && !lock ? all('SELECT position FROM post_media WHERE video_id=? ORDER BY position', v.id) : [];
   return {
     id: v.id, kind: v.kind, mime: v.mime, caption: v.caption, ai: !!v.is_ai, createdAt: v.created_at, status: v.status, featured: !!v.featured,
-    src: remote || local, fallbackSrc: local, images: parts.map((p) => `${local}?n=${p.position}`), ...videoCounts(v.id),
+    src: lock ? null : remote || local, fallbackSrc: lock ? null : local,
+    lock, price: v.price_cents, opensAt: v.opens_at,
+    moods: Object.fromEntries(all(`SELECT r.mood, COUNT(*) n FROM reactions r JOIN users u ON u.id=r.user_id AND u.banned_at IS NULL
+      WHERE r.video_id=? AND r.mood IS NOT NULL GROUP BY r.mood`, v.id).map((m) => [m.mood, m.n])), images: parts.map((p) => `${local}?n=${p.position}`), ...videoCounts(v.id),
     creator: publicUser(owner),
     myReaction: viewer ? get('SELECT kind FROM reactions WHERE user_id=? AND video_id=?', viewer.id, v.id)?.kind ?? null : null,
     following: viewer ? follows(viewer.id, v.user_id) : false,
+    myMood: viewer ? get('SELECT mood FROM reactions WHERE user_id=? AND video_id=?', viewer.id, v.id)?.mood ?? null : null,
     saved: viewer ? !!get('SELECT 1 FROM saves WHERE user_id=? AND video_id=?', viewer.id, v.id) : false,
     mine: viewer?.id === v.user_id,
   };

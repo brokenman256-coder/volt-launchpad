@@ -477,6 +477,41 @@ async function main() {
   await nina.patch('/api/profile', { private: false });
   check('suggestions skip people already followed', (await omar.get('/api/suggestions')).data.users.every((u) => !['nina', 'omar'].includes(u.username)));
 
+  section('Twists: locked posts, time capsules, moment comments, moods');
+  const rita = client('10.9.0.1'), sam = client('10.9.0.2');
+  await reg(rita, 'rita'); await reg(sam, 'sam');
+  const lockedId = (await upload(rita, 'l.mp4', video)).data.id; // free post for moments and moods
+  const paidMade = await rita.post('/api/uploads', { kind: 'video', size: video.length, filename: 'p.mp4', price: '3.50' });
+  const paid = paidMade.data.id;
+  const paidUp = await rita.put(`/api/uploads/${paid}/file`, video);
+  check('locked posts are never copied to Cloudflare', paidUp.data.cloudflare === null, paidUp.data);
+  const teaser = (await sam.get(`/api/videos/${paid}`)).data.video;
+  check('locked post shows a teaser with no media address', teaser.lock === 'price' && teaser.src === null && teaser.fallbackSrc === null && teaser.price === 350, teaser);
+  check('its file, comments and likes are closed too', (await sam.get(`/media/video/${paid}`)).status === 403 && (await anon.get(`/media/video/${paid}`)).status === 403
+    && (await sam.get(`/api/videos/${paid}/comments`)).status === 403 && (await sam.put(`/api/videos/${paid}/reaction`, { kind: 'like' })).status === 403);
+  await sam.post(`/api/videos/${paid}/view`);
+  check('a locked teaser earns no view', (await rita.get(`/api/videos/${paid}`)).data.video.views === 0);
+  check('cannot unlock without money, and no rows are written', (await sam.post(`/api/videos/${paid}/unlock`)).status === 402 && (await sam.get('/api/wallet')).data.ledger.length === 0);
+  await admin.post(`/api/admin/users/${(await users()).sam.id}/wallet`, { direction: 'credit', amount: '10', reason: 'test' });
+  const bought = await sam.post(`/api/videos/${paid}/unlock`, { price: 0 });
+  check('unlock charges the real price', bought.data.available === 650 && bought.data.video.lock === null, bought.data);
+  check('creator is credited', (await rita.get('/api/wallet')).data.ledger.some((l) => l.reason === 'unlock_earned' && l.amount === 350));
+  check('buyer can now watch', (await sam.get(`/media/video/${paid}`)).status === 200);
+  check('no double charge', (await sam.post(`/api/videos/${paid}/unlock`)).status === 409 && (await sam.get('/api/wallet')).data.available === 650);
+
+  const cap = (await rita.post('/api/uploads', { kind: 'video', size: video.length, filename: 'c.mp4', opensAt: Date.now() + 3600_000 })).data.id;
+  await rita.put(`/api/uploads/${cap}/file`, video);
+  check('time capsule is sealed, even for money', (await sam.get(`/media/video/${cap}`)).status === 403 && (await sam.post(`/api/videos/${cap}/unlock`)).status === 409);
+  check('owner can see their own capsule', (await rita.get(`/media/video/${cap}`)).status === 200);
+  db.prepare('UPDATE videos SET opens_at=1 WHERE id=?').run(cap);
+  check('capsule opens on time', (await sam.get(`/media/video/${cap}`)).status === 200);
+
+  check('moment comment keeps its time', (await sam.post(`/api/videos/${lockedId}/comments`, { body: 'here!', atMs: 1500 })).data.comment.atMs === 1500);
+  check('a moment past the end is refused', (await sam.post(`/api/videos/${lockedId}/comments`, { body: 'x', atMs: 999999 })).status === 400);
+  const moody = (await sam.put(`/api/videos/${lockedId}/reaction`, { kind: 'like', mood: 'fire' })).data;
+  const changed = (await sam.put(`/api/videos/${lockedId}/reaction`, { kind: 'like', mood: 'lol' })).data;
+  check('mood rides on the one like', moody.likes === 1 && changed.likes === 1 && changed.moods.lol === 1 && !changed.moods.fire, changed);
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

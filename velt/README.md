@@ -41,6 +41,11 @@ expire after 24 hours, comments with replies and likes, @mentions, saved posts, 
 and following lists, private accounts with follow requests, wallet and payouts, studio graphs.
 Not included: live video, calls, shopping and ads.
 
+**Velt's own twists:** pin a comment to a moment in a video and it pops up there; give a like a mood;
+lock a post behind a price (paid from the viewer's wallet straight to the creator, no platform cut, no automatic refunds);
+or seal it as a time capsule until a date. Locked posts stay on this computer, never on Cloudflare.
+If a creator deletes a locked post, buyers lose it; refund from the admin wallet tools if needed.
+
 - Only reels earn view money. Photos and stories earn nothing from views.
 - Cloudflare holds reels only; photos and stories stay in `data/media/`.
 - Photos are redrawn in the browser before upload, which removes camera location data (GIFs and videos are sent as they are).

@@ -18,6 +18,60 @@ export function watchViews(player, video, onCount) {
   });
 }
 
+const MOOD_ICONS = { fire: '🔥', lol: '😂', wow: '🤯', aww: '🥹' };
+export const topMood = (video) => Object.entries(video.moods || {}).sort((a, b) => b[1] - a[1]).map(([m]) => MOOD_ICONS[m])[0] || '';
+
+/** After a like, offer a mood for a few seconds. */
+export function moodPicker(video, host, done) {
+  host.querySelector('.moods')?.remove();
+  if (video.myReaction !== 'like') return;
+  const strip = el('div', { class: 'moods' }, Object.entries(MOOD_ICONS).map(([mood, face]) => el('button', { 'aria-label': `Mood ${mood}`, class: video.myMood === mood ? 'on' : '', onclick: act(async () => {
+    Object.assign(video, await api('PUT', `/api/videos/${video.id}/reaction`, { kind: 'like', mood }));
+    strip.remove(); done();
+  }) }, face)));
+  host.append(strip);
+  setTimeout(() => strip.remove(), 5000);
+}
+
+const stamp = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+export { stamp };
+
+/** Moment comments float over the video when playback reaches them. */
+export function moments(player, video, host) {
+  const layer = el('div', { class: 'moments', 'aria-live': 'polite' });
+  host.append(layer);
+  let list = null, shown = '';
+  video.now = () => Math.floor(player.currentTime * 1000);
+  video.reloadMoments = async () => {
+    const { comments } = await api('GET', `/api/videos/${video.id}/comments`);
+    list = comments.filter((c) => c.atMs !== null);
+    shown = null;
+  };
+  player.addEventListener('play', () => { if (!list && video.comments) video.reloadMoments().catch(() => {}); });
+  player.addEventListener('timeupdate', () => {
+    const t = player.currentTime * 1000;
+    const near = (list || []).filter((c) => t >= c.atMs && t < c.atMs + 3000).slice(-3);
+    const key = near.map((c) => c.id).join();
+    if (key === shown) return;
+    shown = key;
+    layer.replaceChildren(...near.map((c) => el('div', {}, el('strong', {}, c.user.username), ' ', c.body)));
+  });
+}
+
+/** What a viewer sees instead of a locked post or an unopened capsule. */
+export function lockPanel(video, onOpen) {
+  const capsule = video.lock === 'capsule';
+  return el('div', { class: 'locked' }, el('div', { class: 'big' }, capsule ? '⏳' : '🔒'),
+    el('strong', {}, capsule ? 'Time capsule' : 'Locked post'),
+    el('p', {}, capsule ? `Opens ${new Date(video.opensAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${video.price ? `, then $${(video.price / 100).toFixed(2)}` : ''}` : `by ${video.creator.username}`),
+    capsule ? null : el('button', { onclick: act(async () => {
+      if (app.needLogin()) return;
+      if (!(await ask(`Unlock for $${(video.price / 100).toFixed(2)} from your wallet?`, [], 'Unlock'))) return;
+      const r = await api('POST', `/api/videos/${video.id}/unlock`, {});
+      toast('Unlocked'); onOpen(r.video);
+    }) }, `Unlock for $${(video.price / 100).toFixed(2)}`));
+}
+
 /** Single tap runs onTap; double tap likes (never unlikes) with a heart burst. */
 export function tapZone(node, onTap, onDouble) {
   let timer = null;
@@ -108,7 +162,7 @@ export function postCard(video, watcher) {
   const comments = el('button', { class: 'link' });
   const commentN = el('span', {}, video.comments);
   const paintCounts = () => {
-    likes.textContent = `${video.likes} ${video.likes === 1 ? 'like' : 'likes'} · ${video.dislikes} ${video.dislikes === 1 ? 'dislike' : 'dislikes'}`;
+    likes.textContent = `${topMood(video)} ${video.likes} ${video.likes === 1 ? 'like' : 'likes'} · ${video.dislikes} ${video.dislikes === 1 ? 'dislike' : 'dislikes'}`;
     comments.textContent = Number(commentN.textContent) ? `View all ${commentN.textContent} comments` : 'Add a comment…';
   };
   const likeB = el('button', { class: 'act like', 'aria-label': 'Like' }, icon('heart'));
@@ -122,15 +176,18 @@ export function postCard(video, watcher) {
     if (app.needLogin()) return;
     Object.assign(video, await api('PUT', `/api/videos/${video.id}/reaction`, { kind }));
     paint();
+    moodPicker(video, bar, paint);
   };
+  let bar;
   likeB.addEventListener('click', act(() => set(video.myReaction === 'like' ? null : 'like')));
   dislikeB.addEventListener('click', act(() => set(video.myReaction === 'dislike' ? null : 'dislike')));
   const like = act(async () => { if (video.myReaction !== 'like') await set('like'); });
   const openComments = act(async () => app.comments(video, commentN, paintCounts));
   comments.addEventListener('click', openComments);
 
-  let media;
-  if (video.kind === 'photo') media = carousel(video, like);
+  let media, node;
+  if (video.lock) media = el('div', { class: 'media' }, lockPanel(video, (open) => node.replaceWith(postCard({ ...open, suggested: false }, watcher))));
+  else if (video.kind === 'photo') media = carousel(video, like);
   else {
     const player = el('video', { src: video.src, loop: true, playsinline: true, muted: true, preload: 'metadata' });
     player.addEventListener('error', () => { if (!player.dataset.fallback && video.src !== video.fallbackSrc) { player.dataset.fallback = 1; player.src = video.fallbackSrc; } });
@@ -138,6 +195,7 @@ export function postCard(video, watcher) {
     watchViews(player, video, () => {});
     watcher.observe(player);
     media = el('div', { class: 'media' }, player);
+    moments(player, video, media);
   }
   const caption = el('span', {}, rich(video.caption));
   const follow = video.suggested && !video.following ? el('button', { class: 'link accent', onclick: act(async () => {
@@ -146,19 +204,21 @@ export function postCard(video, watcher) {
     follow.textContent = r.requested ? 'Requested' : 'Following';
     follow.disabled = true;
   }) }, 'Follow') : null;
-  const node = el('article', { class: 'post' },
+  bar = el('div', { class: 'row bar' });
+  node = el('article', { class: 'post' },
     el('header', { class: 'row' }, el('span', { class: 'ring' }, app.avatar(video.creator, 32)), app.userLink(video.creator, true),
       el('span', { class: 'muted small' }, `· ${ago(video.createdAt)}`), video.ai ? el('span', { class: 'tag' }, 'AI') : null, follow,
       el('span', { class: 'grow' }),
       el('button', { class: 'act', 'aria-label': 'Post options', onclick: act(() => postMenu(video, caption, node)) }, icon('dots'))),
     media,
-    el('div', { class: 'row bar' }, likeB, el('button', { class: 'act', 'aria-label': 'Comments', onclick: openComments }, icon('comment')),
-      el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('inbox')), dislikeB,
-      el('span', { class: 'grow' }), saveButton(video, 'act')),
+    bar,
     el('div', { class: 'under' }, likes,
       video.caption || video.mine ? el('div', { class: 'caption' }, el('strong', {}, video.creator.username), ' ', caption) : null,
       video.kind === 'video' ? el('div', { class: 'muted small' }, `${video.views} views`) : null,
       comments));
+  bar.append(likeB, el('button', { class: 'act', 'aria-label': 'Comments', onclick: openComments }, icon('comment')),
+    el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('inbox')), dislikeB,
+    el('span', { class: 'grow' }), saveButton(video, 'act'));
   paint();
   return node;
 }
@@ -296,6 +356,8 @@ export function createPage(kind = 'photo') {
   const file = el('input', { type: 'file', accept, required: true, multiple: kind === 'photo' });
   const caption = el('textarea', { rows: 3, maxlength: kind === 'story' ? 200 : 500, placeholder: 'Write a caption… use #tags and @names' });
   const ai = el('input', { type: 'checkbox' });
+  const price = el('input', { inputmode: 'decimal', placeholder: 'Free' });
+  const opens = el('input', { type: 'datetime-local' });
   const filter = el('select', {}, Object.keys(FILTERS).map((f) => el('option', { value: f }, f)));
   const preview = el('div', { class: 'previews' });
   const paint = () => {
@@ -324,7 +386,8 @@ export function createPage(kind = 'photo') {
       const total = prepared.reduce((n, f) => n + f.size, 0);
       if (total > state.maxUploadMb * 1024 * 1024) throw new Error(`Files can be at most ${state.maxUploadMb} MB`);
       const filename = isImage && first.type !== 'image/gif' ? 'photo.jpg' : first.name;
-      const { id } = await api('POST', '/api/uploads', { kind, caption: caption.value, isAi: ai.checked, size: total, filename });
+      const { id } = await api('POST', '/api/uploads', { kind, caption: caption.value, isAi: ai.checked, size: total, filename,
+        price: price.value.trim() || undefined, opensAt: opens.value ? new Date(opens.value).getTime() : undefined });
       bar.hidden = false; status.textContent = 'Uploading…';
       if (kind === 'photo') {
         for (const [i, blob] of prepared.entries()) await send(`/api/uploads/${id}/photo`, 'PUT', blob, headers, (p) => progress((i + p) / prepared.length));
@@ -350,6 +413,8 @@ export function createPage(kind = 'photo') {
       preview,
       kind !== 'video' && canFilter ? field('Filter (photos)', filter) : null,
       field('Caption', caption),
+      kind === 'story' ? null : el('details', {}, el('summary', {}, 'Lock it (optional)'),
+        field('Price in dollars to unlock', price), field('Time capsule: keep sealed until', opens)),
       el('label', { class: 'check' }, ai, kind === 'video' ? 'AI video (shows a small label)' : 'Made with AI (shows a small label)'),
       bar, status, el('button', {}, 'Share')));
 }

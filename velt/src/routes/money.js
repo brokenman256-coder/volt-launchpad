@@ -76,7 +76,7 @@ export function studio(userId, range) {
     add('views', r.created_at, 1);
   for (const a of all('SELECT metric,delta,created_at FROM count_adjustments WHERE affected_user_id=? AND created_at>=?', userId, since))
     add(a.metric, a.created_at, a.delta);
-  for (const l of all("SELECT amount_cents,created_at FROM ledger WHERE user_id=? AND reason IN ('view_earnings','tip_received') AND created_at>=?", userId, since))
+  for (const l of all("SELECT amount_cents,created_at FROM ledger WHERE user_id=? AND reason IN ('view_earnings','tip_received','unlock_earned') AND created_at>=?", userId, since))
     add('earnings', l.created_at, l.amount_cents);
 
   const mine = (sql) => get(sql, userId).n;
@@ -90,7 +90,7 @@ export function studio(userId, range) {
       views: mine('SELECT COUNT(*) n FROM views vw JOIN videos v ON v.id=vw.video_id WHERE v.user_id=?'),
       likes: Math.max(0, reaction('like')), dislikes: Math.max(0, reaction('dislike')),
       comments: mine('SELECT COUNT(*) n FROM comments c JOIN videos v ON v.id=c.video_id JOIN users u ON u.id=c.user_id AND u.banned_at IS NULL WHERE v.user_id=? AND c.deleted_at IS NULL'),
-      earnings: mine("SELECT COALESCE(SUM(amount_cents),0) n FROM ledger WHERE user_id=? AND reason IN ('view_earnings','tip_received')"),
+      earnings: mine("SELECT COALESCE(SUM(amount_cents),0) n FROM ledger WHERE user_id=? AND reason IN ('view_earnings','tip_received','unlock_earned')"),
     },
   };
 }

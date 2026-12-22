@@ -68,7 +68,7 @@ async function report(targetType, targetId) {
 /* ---------- video slide ---------- */
 
 function slide(video) {
-  const player = el('video', { src: video.src, loop: true, playsinline: true, preload: 'metadata', muted: !soundOn });
+  const player = el('video', { src: video.src || '', loop: true, playsinline: true, preload: 'metadata', muted: !soundOn });
   player.addEventListener('error', () => { if (!player.dataset.fallback && video.src !== video.fallbackSrc) { player.dataset.fallback = 1; player.src = video.fallbackSrc; player.play().catch(() => {}); } });
   const views = el('span', {}, `${video.views} views`);
   posts.watchViews(player, video, (n) => { views.textContent = `${n} views`; });
@@ -76,6 +76,7 @@ function slide(video) {
   const likeB = el('button', { class: 'rail like', 'aria-label': 'Like' }, icon('heart'), likeN);
   const dislikeB = el('button', { class: 'rail dislike', 'aria-label': 'Dislike' }, icon('dislike'), dislikeN);
   const paint = () => {
+    likeN.textContent = `${posts.topMood(video)} ${video.likes}`; dislikeN.textContent = video.dislikes;
     likeB.classList.toggle('active', video.myReaction === 'like');
     dislikeB.classList.toggle('active', video.myReaction === 'dislike');
   };
@@ -83,7 +84,8 @@ function slide(video) {
     if (needLogin()) return;
     const r = await api('PUT', `/api/videos/${video.id}/reaction`, { kind: video.myReaction === kind ? null : kind });
     Object.assign(video, r);
-    likeN.textContent = r.likes; dislikeN.textContent = r.dislikes; paint();
+    paint();
+    posts.moodPicker(video, node.querySelector('.frame'), paint);
   });
   likeB.addEventListener('click', react('like'));
   posts.tapZone(player, () => {
@@ -98,26 +100,32 @@ function slide(video) {
     follow.remove();
     toast(`Following @${video.creator.username}`);
   }) }, 'Follow');
-  const node = el('article', { class: 'slide' },
+  let node;
+  const actions = el('div', { class: 'actions' });
+  node = el('article', { class: 'slide' },
     el('div', { class: 'frame' },
-      player,
+      video.lock ? posts.lockPanel(video, (open) => node.replaceWith(slide(open))) : player,
       el('div', { class: 'meta' },
         el('div', { class: 'row' }, el('span', { class: 'ring' }, avatar(video.creator, 32)), userLink(video.creator), follow),
         caption,
         el('div', { class: 'small' }, video.ai ? el('span', { class: 'tag' }, 'AI video') : null, video.featured ? el('span', { class: 'tag' }, 'Featured') : null,
           video.status === 'hidden' ? el('span', { class: 'tag' }, 'Hidden by admin') : null, views))),
-    el('div', { class: 'actions' }, likeB,
-      el('button', { class: 'rail', 'aria-label': 'Comments', onclick: act(() => comments(video, commentN)) }, icon('comment'), commentN),
-      el('button', { class: 'rail', 'aria-label': 'Share', onclick: act(() => posts.share(video)) }, icon('inbox'), el('small', {}, 'Share')),
-      posts.saveButton(video),
-      dislikeB,
-      video.mine
-        ? el('button', { class: 'rail', 'aria-label': 'Delete video', onclick: act(async () => {
-          if (!(await ask('Delete this video?', [], 'Delete'))) return;
-          await api('DELETE', `/api/videos/${video.id}`);
-          node.remove(); toast('Video deleted');
-        }) }, icon('trash'), el('small', {}, 'Delete'))
-        : el('button', { class: 'rail', 'aria-label': 'Report video', onclick: act(() => report('video', video.id)) }, icon('flag'), el('small', {}, 'Report'))));
+    actions);
+  // Nothing but the report button is useful until a locked post is opened.
+  actions.append(likeB,
+    el('button', { class: 'rail', 'aria-label': 'Comments', onclick: act(() => comments(video, commentN)) }, icon('comment'), commentN),
+    el('button', { class: 'rail', 'aria-label': 'Share', onclick: act(() => posts.share(video)) }, icon('inbox'), el('small', {}, 'Share')),
+    posts.saveButton(video),
+    dislikeB,
+    video.mine
+      ? el('button', { class: 'rail', 'aria-label': 'Delete video', onclick: act(async () => {
+        if (!(await ask('Delete this video?', [], 'Delete'))) return;
+        await api('DELETE', `/api/videos/${video.id}`);
+        node.remove(); toast('Video deleted');
+      }) }, icon('trash'), el('small', {}, 'Delete'))
+      : el('button', { class: 'rail', 'aria-label': 'Report video', onclick: act(() => report('video', video.id)) }, icon('flag'), el('small', {}, 'Report')));
+  if (video.lock) actions.replaceChildren(actions.lastElementChild);
+  else posts.moments(player, video, node.querySelector('.frame'));
   return node;
 }
 
@@ -135,6 +143,8 @@ async function comments(video, counter, changed) {
       input.focus();
     }
   };
+  const at = video.now ? video.now() : null;
+  const pin = el('input', { type: 'checkbox' });
   const sheet = el('dialog', { class: 'sheet' });
   const close = () => { sheet.close(); sheet.remove(); };
   const count = (n) => { counter.textContent = n; video.comments = n; changed?.(); };
@@ -148,7 +158,7 @@ async function comments(video, counter, changed) {
     }) }, icon('heart'));
     const own = c.user.id === state.me?.id;
     return el('div', { class: `comment ${c.parentId ? 'reply-row' : ''}` }, avatar(c.user, c.parentId ? 24 : 32),
-      el('div', { class: 'grow' }, el('div', {}, el('strong', {}, c.user.username), ' ', rich(c.body)),
+      el('div', { class: 'grow' }, el('div', {}, el('strong', {}, c.user.username), ' ', c.atMs === null ? null : el('span', { class: 'tag' }, `@ ${posts.stamp(c.atMs)}`), rich(c.body)),
         el('div', { class: 'row small muted' }, ago(c.createdAt), likes,
           el('button', { class: 'link', onclick: () => { if (!state.me) { close(); return needLogin(); } replyTo(c); } }, 'Reply'),
           c.canDelete
@@ -165,10 +175,11 @@ async function comments(video, counter, changed) {
     count(rows.length);
   };
   sheet.append(el('div', { class: 'row' }, el('h3', { class: 'grow' }, 'Comments'), el('button', { class: 'ghost', onclick: close }, 'Close')), list, replying,
+    at === null ? null : el('label', { class: 'check small' }, pin, `Pin to this moment (${posts.stamp(at)}) so it pops up there`),
     el('form', { class: 'row', onsubmit: act(async () => {
       if (!state.me) { close(); return needLogin(); }
-      await api('POST', `/api/videos/${video.id}/comments`, { body: input.value, parentId: parent });
-      input.value = ''; replyTo(null); await load();
+      await api('POST', `/api/videos/${video.id}/comments`, { body: input.value, parentId: parent, atMs: pin.checked ? at : undefined });
+      input.value = ''; replyTo(null); pin.checked = false; await load(); await video.reloadMoments?.();
     }) }, input, el('button', {}, 'Post')));
   sheet.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
   document.body.append(sheet);
@@ -183,9 +194,9 @@ function player(videos, more) {
     for (const e of entries) {
       const v = e.target.querySelector('video');
       if (e.isIntersecting) {
-        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+        v?.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
         if (more && e.target === feed.lastElementChild) more().then(add);
-      } else v.pause();
+      } else v?.pause();
     }
   }, { root: feed, threshold: 0.6 });
   const add = (list) => list.forEach((v) => { const s = slide(v); feed.append(s); watcher.observe(s); });
@@ -234,7 +245,7 @@ pages[''] = async () => {
         button.textContent = r.requested ? 'Requested' : 'Following';
         button.disabled = true;
       }) }, 'Follow');
-      return el('div', { class: 'row' }, avatar(u, 36), el('div', { class: 'grow' }, userLink(u, true), el('div', { class: 'muted small' }, `${u.followers} followers`)), button);
+      return el('div', { class: 'row' }, avatar(u, 36), el('div', { class: 'grow' }, userLink(u, true), el('div', { class: 'muted small' }, `${u.followers} ${u.followers === 1 ? 'follower' : 'followers'}`)), button);
     }));
   }).catch(() => {});
   main.replaceChildren(el('div', { class: 'home' }, el('div', { class: 'column' }, tray, list,
@@ -305,7 +316,7 @@ pages.search = pages.explore;
 const person = (u) => el('a', { class: 'row item', href: `#/u/${u.username}` }, avatar(u, 44), el('div', { class: 'grow' }, el('strong', {}, u.username), el('div', { class: 'muted small' }, u.displayName)));
 
 const grid = (videos, cls = '') => el('div', { class: `grid ${cls}` }, videos.map((v) => el('a', { href: `#/v/${v.id}`, 'aria-label': `Post by ${v.creator.username}` },
-  v.kind === 'photo' ? el('img', { src: v.images[0], alt: v.caption, loading: 'lazy' }) : el('video', { src: `${v.fallbackSrc}#t=0.1`, preload: 'metadata', muted: true, playsinline: true }),
+  v.lock ? el('b', { class: 'tile-lock' }, v.lock === 'capsule' ? '⏳' : '🔒') : v.kind === 'photo' ? el('img', { src: v.images[0], alt: v.caption, loading: 'lazy' }) : el('video', { src: `${v.fallbackSrc}#t=0.1`, preload: 'metadata', muted: true, playsinline: true }),
   v.kind === 'video' ? el('em', {}, icon('reels')) : v.images.length > 1 ? el('em', {}, icon('stack')) : null,
   el('span', {}, `♥ ${v.likes}`, v.kind === 'video' ? ` · ▶ ${v.views}` : '', v.ai ? ' · AI' : '', v.status === 'hidden' ? ' · hidden' : ''))));
 
@@ -424,7 +435,7 @@ pages.chat = async (name) => {
     other = r.user;
     box.replaceChildren(...r.messages.map((m) => el('div', { class: `bubble ${m.mine ? 'mine' : ''}` },
       m.removed ? el('em', {}, 'Message removed') : [
-        !m.post ? null : m.post.unavailable ? el('em', {}, 'Post unavailable') : el('a', { class: 'shared', href: m.post.kind === 'story' ? `#/u/${m.post.username}` : `#/v/${m.post.id}` },
+        !m.post ? null : m.post.unavailable ? el('em', {}, 'Post unavailable') : m.post.locked ? el('a', { class: 'shared', href: `#/v/${m.post.id}` }, `🔒 Locked post by ${m.post.username}`) : el('a', { class: 'shared', href: m.post.kind === 'story' ? `#/u/${m.post.username}` : `#/v/${m.post.id}` },
           m.post.mime.startsWith('image/') ? el('img', { src: `/media/video/${m.post.id}`, alt: '' }) : el('video', { src: `/media/video/${m.post.id}#t=0.1`, preload: 'metadata', muted: true }),
           el('small', {}, `${m.post.kind === 'story' ? 'Story' : 'Post'} by ${m.post.username}`)),
         m.body],
