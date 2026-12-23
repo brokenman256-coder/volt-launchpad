@@ -18,6 +18,7 @@ import './src/routes/discover.js';
 import './src/routes/account.js';
 import './src/routes/ads.js';
 import './src/routes/oversight.js';
+import { startMonitor, recordError } from './src/monitor.js';
 import { ensureBot } from './src/routes/admin.js';
 
 const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/maker.js': ['maker.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
@@ -104,7 +105,7 @@ async function handle(req, res) {
 export const server = http.createServer((req, res) => {
   handle(req, res).catch((err) => {
     const status = err instanceof HttpError ? err.status : 500;
-    if (status === 500) console.error(req.method, req.url, err);
+    if (status === 500) { console.error(req.method, req.url, err); recordError(`${req.method} ${String(req.url).split('?')[0]}`, err); }
     if (res.headersSent) return res.destroy();
     // Drain what is left of a refused upload so the browser can read the error.
     if (!req.complete) { req.resume(); res.setHeader('Connection', 'close'); }
@@ -114,6 +115,7 @@ export const server = http.createServer((req, res) => {
 
 ensureBot();
 startBackupTimer();
+startMonitor();
 startCloudflarePoller();
 server.listen(PORT, HOST, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => `http://${i.address}:${PORT}`);

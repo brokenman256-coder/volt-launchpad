@@ -12,7 +12,7 @@ import { notify } from '../notify.js';
 import { isAdmin, videoFor, videoCard, videoCounts, listVideos, addEvent, blockedEither, canSeeVideo, deleteComment, notifyMentions, lockOf, requireUnlocked, MOODS } from '../social.js';
 import { inspectVideo, sniffImage } from '../media.js';
 import { createUpload, refreshUpload, localFile } from '../cloudflare.js';
-import { creditViewEarnings, balances, entry } from '../ledger.js';
+import { creditViewEarnings, earningStatus, balances, entry } from '../ledger.js';
 
 const PHOTO_MAX = 10 * 1024 * 1024;
 const STORY_HOURS = 24;
@@ -212,7 +212,7 @@ route('POST', '/api/videos/:id/view', { auth: 'user' }, ({ req, user, params }) 
     const t = now();
     tx(() => {
       const r = run('INSERT OR IGNORE INTO views(user_id,video_id,day,rate_cents,ip,created_at) VALUES(?,?,?,?,?,?)',
-        user.id, v.id, day(t), setting('earn_rate_cents_per_1000'), ip, t);
+        user.id, v.id, day(t), earningStatus(v.user_id).rate, ip, t);
       if (!r.changes) return;
       addEvent(v.user_id, user.id, 'view', ip, v.id);
       creditViewEarnings(v.user_id, Number(r.lastInsertRowid));

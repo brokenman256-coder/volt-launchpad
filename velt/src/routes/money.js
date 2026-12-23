@@ -2,7 +2,7 @@
 import { route } from '../http.js';
 import { get, all, run, tx, now, day } from '../db.js';
 import { fail, int, dollarsToCents, fmtUsd, userByName, userById, publicUser } from '../util.js';
-import { entry, balances, tip } from '../ledger.js';
+import { entry, balances, tip, earningStatus } from '../ledger.js';
 import { rateLimit } from '../security.js';
 import { setting } from '../settings.js';
 import { notify, notifyAdmins } from '../notify.js';
@@ -20,7 +20,7 @@ export const walletOf = (userId) => ({
   payouts: all('SELECT id,amount_cents AS amount,fee_cents AS fee,network,address,status,tx_hash AS txHash,reason,created_at AS createdAt,updated_at AS updatedAt FROM payouts WHERE user_id=? ORDER BY id DESC LIMIT 200', userId),
 });
 
-route('GET', '/api/wallet', { auth: 'user' }, ({ user }) => walletOf(user.id));
+route('GET', '/api/wallet', { auth: 'user' }, ({ user }) => ({ ...walletOf(user.id), earning: earningStatus(user.id) }));
 
 route('POST', '/api/wallet/tip', { auth: 'user' }, ({ user, body }) => {
   const to = userByName(body.to);

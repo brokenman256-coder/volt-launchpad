@@ -18,6 +18,13 @@ export const SETTINGS = {
   feed_weight_fresh: [100, 0, 300],
   feed_weight_now: [100, 0, 300], // what the person is into during this sitting
   flow_autonext: [1, 0, 1],
+  // Who earns from views, and how much the site pays out in a day (0 = no limit).
+  earn_min_followers: [0, 0, 1000000],
+  earn_min_views: [0, 0, 1000000000],
+  earn_daily_budget_cents: [0, 0, 100000000],
+  monitor_minutes: [10, 1, 1440],
+  mon_accounts_per_ip: [4, 2, 1000],
+  mon_repeat_comments: [5, 2, 1000],
   // Master switches. Admins are never affected.
   signups_open: [1, 0, 1],
   uploads_enabled: [1, 0, 1],

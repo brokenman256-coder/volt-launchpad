@@ -122,16 +122,18 @@ route('POST', '/api/admin/adjust', A, ({ user, body }) => {
   const id = int(body.targetId, 'targetId');
   const { targetType, metric } = body;
   let affected, current;
-  if (targetType === 'video' && (metric === 'likes' || metric === 'dislikes')) {
+  if (targetType === 'video' && ['likes', 'dislikes', 'views'].includes(metric)) {
     affected = (get('SELECT user_id FROM videos WHERE id=?', id) || fail(404, 'Video not found')).user_id;
     current = videoCounts(id)[metric];
   } else if (targetType === 'user' && metric === 'followers') {
     affected = (userById(id) || fail(404, 'User not found')).id;
     current = followerCount(id);
-  } else fail(400, 'Adjust likes or dislikes on a video, or followers on a user');
+  } else fail(400, 'Adjust likes, dislikes or views on a video, or followers on a user');
   if (current + delta < 0) fail(400, 'A count cannot go below zero');
   tx(() => {
-    run('INSERT INTO count_adjustments(target_type,target_id,affected_user_id,metric,delta,reason,admin_id,created_at) VALUES(?,?,?,?,?,?,?,?)',
+    if (metric === 'views') {
+      run('INSERT INTO view_adjustments(video_id,affected_user_id,delta,reason,admin_id,created_at) VALUES(?,?,?,?,?,?)', id, affected, delta, reason, user.id, now());
+    } else run('INSERT INTO count_adjustments(target_type,target_id,affected_user_id,metric,delta,reason,admin_id,created_at) VALUES(?,?,?,?,?,?,?,?)',
       targetType, id, affected, metric, delta, reason, user.id, now());
     audit({ adminId: user.id, action: `adjust_${metric}`, targetType, targetId: id, oldValue: current, newValue: current + delta, reason });
   });

@@ -670,6 +670,30 @@ async function main() {
   await admin.post(`/api/admin/users/${inaId}/logout`, {});
   check('force logout ends the session', (await ina.get('/api/sessions')).status === 401);
 
+  section('Monitor, earning rules, view corrections, plugins');
+  const mon = async () => (await admin.post('/api/admin/monitor/run', {})).data;
+  check('monitor is admin only', (await raj.get('/api/admin/monitor')).status === 403);
+  await admin.put('/api/admin/watch-words', { word: 'freemoney' });
+  await raj.post(`/api/videos/${bikeNew}/comments`, { body: 'get FreeMoney here' });
+  let report = await mon();
+  const failing = report.checks.filter((c) => !c.ok);
+  check('health checks pass on a healthy site', ['Database', 'Money', 'Audit log', 'Program files'].every((n) => !failing.some((c) => c.name === n)), failing);
+  check('watched word is flagged, nobody is banned for it', report.flags.some((f) => f.kind === 'Watched word' && f.username === 'raj') && (await raj.get('/api/sessions')).status === 200);
+  check('a second run does not repeat flags', (await mon()).flags.filter((f) => f.kind === 'Watched word' && f.username === 'raj').length === 1);
+  db.exec('DROP TRIGGER audit_no_update');
+  db.prepare('UPDATE audit_log SET reason=? WHERE id=(SELECT MIN(id) FROM audit_log)').run('edited by hand');
+  report = await mon();
+  check('an edited audit row is noticed', report.checks.find((c) => c.name === 'Audit log').ok === false, report.checks);
+  const shown = (await raj.get(`/api/videos/${bikeNew}`)).data.video.views;
+  const balance = () => db.prepare('SELECT COALESCE(SUM(amount_cents),0) n FROM ledger').get().n;
+  const money = balance();
+  await admin.post('/api/admin/adjust', { targetType: 'video', targetId: bikeNew, metric: 'views', delta: 5, reason: 'correction' });
+  check('view correction shows, money untouched', (await raj.get(`/api/videos/${bikeNew}`)).data.video.views === shown + 5 && balance() === money);
+  await admin.put('/api/admin/settings', { earn_min_followers: 1000 });
+  await raj.post(`/api/videos/${bikeNew}/view`);
+  check('below the earning rules, a view counts but pays nothing', db.prepare('SELECT rate_cents r FROM views WHERE video_id=? ORDER BY id DESC').get(bikeNew).r === 0);
+  await admin.put('/api/admin/settings', { earn_min_followers: 0 });
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

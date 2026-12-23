@@ -11,6 +11,8 @@ import { notify, audit } from '../notify.js';
 import { checkCode } from '../totp.js';
 import { balances } from '../ledger.js';
 import { disconnect } from '../events.js';
+import { runMonitor, lastRun, flags } from '../monitor.js';
+import { plugins } from '../plugins.js';
 
 const A = { auth: 'admin' };
 const person = (params) => userById(int(params.id)) || fail(404, 'User not found');
@@ -98,4 +100,21 @@ route('POST', '/api/admin/users/:id/records', A, ({ req, user, params, body }) =
   };
   tx(() => audit({ adminId: user.id, action: 'records_produced', targetType: 'user', targetId: u.id, newValue: { authority, reference, messages: !!body.messages }, reason }));
   return records;
+});
+
+/* ---------- the monitor ---------- */
+const monitorView = () => ({ ...lastRun(), flags: flags(), words: all('SELECT word FROM watch_words ORDER BY word').map((w) => w.word), plugins: plugins.map((p) => ({ file: p.file, name: p.name, error: p.error })) });
+route('GET', '/api/admin/monitor', A, () => monitorView());
+route('POST', '/api/admin/monitor/run', A, () => { runMonitor(); return monitorView(); });
+route('POST', '/api/admin/flags/:id/dismiss', A, ({ user, params }) => {
+  run('UPDATE flags SET dismissed_at=? WHERE id=?', now(), int(params.id));
+  audit({ adminId: user.id, action: 'flag_dismissed', targetId: int(params.id) });
+  return { ok: true };
+});
+route('PUT', '/api/admin/watch-words', A, ({ user, body }) => {
+  const word = text(body.word, { name: 'Word', min: 2, max: 60 }).toLowerCase();
+  if (body.remove) run('DELETE FROM watch_words WHERE word=?', word);
+  else run('INSERT OR IGNORE INTO watch_words(word) VALUES(?)', word);
+  audit({ adminId: user.id, action: body.remove ? 'watch_word_removed' : 'watch_word_added', newValue: word });
+  return { ok: true };
 });

@@ -4,6 +4,7 @@
 // It does not look inside a video: "the same kind of thing" means hashtags, caption words, creator and format.
 import { get, all, run, now } from './db.js';
 import { setting } from './settings.js';
+import { pluginScore } from './plugins.js';
 
 const HALF_LIFE = 14 * 86400_000;
 const WINDOW = 90 * 86400_000;
@@ -97,7 +98,8 @@ export function rank(user, rows) {
       { n: 2 * wCreator * creator(f.creator), why: 'Because you enjoy this creator' },
       { n: Math.max(-2, Math.min(2, wordScore)), why: 'Similar to posts you liked' },
       { n: Math.min(2, peers.get(v.id) || 0), why: 'Liked by people with your taste' }];
-    const interest = parts.reduce((n, x) => n + x.n, 0) + (interestIsKnown(p) ? 0.5 * format(f.format) : 0);
+    const extra = pluginScore(user.id, v);
+    const interest = extra + parts.reduce((n, x) => n + x.n, 0) + (interestIsKnown(p) ? 0.5 * format(f.format) : 0);
     const best = parts.reduce((a, b) => (b.n > a.n ? b : a), { n: 0, why: '' });
     const fresh = 1 / (1 + (now() - v.created_at) / 86400_000);
     const score = interest + wPopular * 0.15 * Math.log1p(likes.get(v.id) || 0) + wFresh * 0.3 * fresh;

@@ -1,6 +1,8 @@
 // Append-only dollar ledger in integer cents. Balances are always SUM(rows).
 import { get, run, tx, now } from './db.js';
 import { fail } from './util.js';
+import { followerCount } from './social.js';
+import { setting } from './settings.js';
 
 export function entry(userId, amount, reason, { bucket = 'available', refType = null, refId = null, note = '' } = {}) {
   if (!Number.isSafeInteger(amount)) throw new Error('money must be integer cents');
@@ -30,6 +32,18 @@ export function tip(fromId, toId, amount) {
  * Pay the creator for a counted view. Each view stores the rate in force when it happened;
  * whole cents are credited as the running total (in thousandths of a cent) crosses them.
  */
+/** Why a creator earns or does not, and the rate the next counted view gets. */
+export function earningStatus(creatorId) {
+  const followers = followerCount(creatorId);
+  const views = get('SELECT COUNT(*) n FROM views w JOIN videos v ON v.id=w.video_id WHERE v.user_id=?', creatorId).n;
+  const need = { followers: setting('earn_min_followers'), views: setting('earn_min_views') };
+  const eligible = followers >= need.followers && views >= need.views;
+  const budget = setting('earn_daily_budget_cents');
+  const spent = get('SELECT COALESCE(SUM(rate_cents),0) n FROM views WHERE day=?', new Date(now()).toISOString().slice(0, 10)).n / 1000;
+  const budgetLeft = !budget || spent + setting('earn_rate_cents_per_1000') / 1000 <= budget;
+  return { eligible, budgetLeft, followers, views, need, rate: eligible && budgetLeft ? setting('earn_rate_cents_per_1000') : 0 };
+}
+
 export function creditViewEarnings(creatorId, viewId) {
   const owed = get('SELECT COALESCE(SUM(vw.rate_cents),0) n FROM views vw JOIN videos v ON v.id=vw.video_id WHERE v.user_id=?', creatorId).n;
   const paid = get("SELECT COALESCE(SUM(amount_cents),0) n FROM ledger WHERE user_id=? AND reason='view_earnings'", creatorId).n;

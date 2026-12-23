@@ -78,6 +78,16 @@ Ad blockers may hide them for some people.
 **Security** in the menu: change password, two-step login with an authenticator app (turn this on for your admin account),
 backup codes, logged-in devices, and account deletion. Deleted content can still exist in older backups.
 
+## Monitor, plugins and earning rules
+
+Every 10 minutes (adjustable) Velt checks its database, money totals, media files, audit log and program files, repairs
+safe things (abandoned uploads, overdue backup) and flags suspicious activity for you: many accounts or views from one
+network, copy-paste comments, watched words, repeated reports. It does not create accounts or ban anyone, and it does not
+rewrite its own code. These checks notice tampering; they cannot make any program impossible to hack.
+
+Your own ranking code goes in `plugins/` (see the file there). Admin → Settings sets who earns from views (followers, views)
+and a daily budget. Admin can also correct view counts; corrections are separate rows and never change money.
+
 ## Admin control, chats and legal requests
 
 Admin → Settings has switches for sign-ups, posting, comments, messages and payments. On a user's page: ban, mute for

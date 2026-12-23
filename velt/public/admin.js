@@ -1,7 +1,7 @@
 import { el, api, act, toast, usd, when, field, table, ask, graphs } from './ui.js';
 
 const main = document.getElementById('main');
-const TABS = ['overview', 'insights', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
+const TABS = ['overview', 'monitor', 'insights', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
 const show = (title, ...c) => main.replaceChildren(el('h1', {}, title), el('div', {}, c));
 const btn = (label, fn, cls = '') => el('button', { class: cls, onclick: act(fn) }, label);
 const reasonAsk = async (title, extra = []) => ask(title, [...extra, { name: 'reason', label: 'Reason (required, stored in the audit log)', required: true }]);
@@ -24,7 +24,7 @@ const videoActions = (v) => el('div', { class: 'row wrap' },
   v.status === 'active' ? btn('Hide', async () => { const a = await reasonAsk('Hide video'); if (a) { await api('POST', `/api/admin/videos/${v.id}/hide`, a); await done('Hidden'); } }) : btn('Restore', async () => { await api('POST', `/api/admin/videos/${v.id}/restore`, {}); await done('Restored'); }),
   v.status !== 'deleted' ? btn('Delete', async () => { const a = await reasonAsk('Delete video'); if (a) { await api('POST', `/api/admin/videos/${v.id}/delete`, a); await done('Deleted'); } }, 'danger') : null,
   v.status === 'active' ? btn(v.featured ? 'Unfeature' : 'Feature', async () => { await api('POST', `/api/admin/videos/${v.id}/feature`, { featured: !v.featured }); await done('Saved'); }, 'ghost') : null,
-  btn('± Likes', () => adjust('video', v.id, 'likes'), 'ghost'), btn('± Dislikes', () => adjust('video', v.id, 'dislikes'), 'ghost'));
+  btn('± Likes', () => adjust('video', v.id, 'likes'), 'ghost'), btn('± Views', () => adjust('video', v.id, 'views'), 'ghost'), btn('± Dislikes', () => adjust('video', v.id, 'dislikes'), 'ghost'));
 const videoTable = (videos) => table(['Id', 'Creator', 'Caption', 'State', 'Likes', 'Dislikes', 'Views', 'Actions'],
   videos.map((v) => [v.id, `@${v.creator.username}`, `${v.kind === 'video' ? 'reel' : v.kind}: ${v.caption}`, v.status + (v.featured ? ' ★' : '') + (v.ai ? ' · AI' : ''), v.likes, v.dislikes, v.views, videoActions(v)]));
 
@@ -90,6 +90,25 @@ const views = {
           btn('Edit', async () => { editor.replaceChildren(adForm(a)); editor.scrollIntoView({ behavior: 'smooth' }); }, 'ghost'),
           btn('Delete', async () => { if (await ask(`Delete “${a.name}”?`, [])) { await api('DELETE', `/api/admin/ads/${a.id}`); await done('Deleted'); } }, 'danger'))])) : el('p', { class: 'muted' }, 'No ads yet. Create one below.'),
       editor);
+  },
+
+  async monitor(_, ran) {
+    const d = ran || await api('GET', '/api/admin/monitor');
+    const word = el('input', { required: true, minlength: 2, maxlength: 60, placeholder: 'word or link to watch for' });
+    const words = async (value, remove) => { await api('PUT', '/api/admin/watch-words', { word: value, remove }); await done('Saved'); };
+    show('Monitor',
+      el('div', { class: 'row wrap' }, btn('Check now', async () => views.monitor('', await api('POST', '/api/admin/monitor/run', {}))), el('span', { class: 'muted' }, d.at ? `Last check ${when(d.at)}` : 'Not checked yet')),
+      d.repairs.length ? el('p', {}, `Repaired: ${d.repairs.join('; ')}`) : null,
+      table(['Check', 'State', 'Detail'], d.checks.map((c) => [c.name, c.ok ? 'OK' : '⚠️ PROBLEM', c.detail])),
+      el('h3', {}, 'Flags to look at'),
+      d.flags.length ? table(['When', 'Kind', 'User', 'Detail', ''], d.flags.map((f) => [when(f.createdAt), f.kind, f.username ? el('a', { href: `#users/${f.userId}` }, `@${f.username}`) : '—', f.detail,
+        btn('Dismiss', async () => { await api('POST', `/api/admin/flags/${f.id}/dismiss`, {}); await done('Dismissed'); }, 'ghost')])) : el('p', { class: 'muted' }, 'Nothing flagged.'),
+      el('h3', {}, 'Watched words'),
+      el('form', { class: 'row', onsubmit: act(async () => words(word.value)) }, word, el('button', {}, 'Add')),
+      el('div', { class: 'row wrap' }, d.words.map((w) => btn(`${w} ✕`, () => words(w, true), 'ghost'))),
+      el('h3', {}, 'Your plugins'),
+      d.plugins.length ? table(['File', 'Name', 'State'], d.plugins.map((p) => [p.file, p.name, p.error || 'running'])) : el('p', { class: 'muted' }, 'None. Add .js files to the velt/plugins folder and restart.'),
+      d.errors.length ? [el('h3', {}, 'Recent errors'), table(['When', 'Where', 'Message'], d.errors.map((e) => [when(e.at), e.where, e.message]))] : null);
   },
 
   async insights() {
@@ -306,7 +325,7 @@ const views = {
     const { settings } = await api('GET', '/api/admin/settings');
     const LABELS = {
       site_name: 'Site name', maintenance_mode: 'Maintenance mode (1 = on)', earn_rate_cents_per_1000: 'Earn rate: cents per 1,000 views', min_payout_cents: 'Minimum payout (cents)', payout_fee_cents: 'Payout fee (cents)',
-      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', ads_enabled: 'Ads (1 = on)', feed_weight_topics: 'Feed: pull of liked topics (100 = normal)', feed_weight_creator: 'Feed: pull of liked creators', feed_weight_popular: 'Feed: pull of popular posts', feed_weight_fresh: 'Feed: pull of new posts', feed_weight_now: 'Feed: pull of what they are into right now', flow_autonext: 'Flow: play next video automatically (1 = on)', signups_open: 'Allow new sign-ups (1 = yes)', uploads_enabled: 'Allow posting (1 = yes)', comments_enabled: 'Allow comments (1 = yes)', chat_enabled: 'Allow messages (1 = yes)', payments_enabled: 'Allow tips, unlocks and withdrawal requests (1 = yes)', ads_every_n_posts: 'Show one ad after every N posts', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
+      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', ads_enabled: 'Ads (1 = on)', feed_weight_topics: 'Feed: pull of liked topics (100 = normal)', feed_weight_creator: 'Feed: pull of liked creators', feed_weight_popular: 'Feed: pull of popular posts', feed_weight_fresh: 'Feed: pull of new posts', feed_weight_now: 'Feed: pull of what they are into right now', flow_autonext: 'Flow: play next video automatically (1 = on)', earn_min_followers: 'Earning: followers needed', earn_min_views: 'Earning: counted views needed', earn_daily_budget_cents: 'Earning: daily budget for views in cents (0 = no limit)', monitor_minutes: 'Monitor: check every N minutes', mon_accounts_per_ip: 'Monitor: flag this many accounts on one network', mon_repeat_comments: 'Monitor: flag a comment repeated this many times', signups_open: 'Allow new sign-ups (1 = yes)', uploads_enabled: 'Allow posting (1 = yes)', comments_enabled: 'Allow comments (1 = yes)', chat_enabled: 'Allow messages (1 = yes)', payments_enabled: 'Allow tips, unlocks and withdrawal requests (1 = yes)', ads_every_n_posts: 'Show one ad after every N posts', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
       sec_like_max: 'Ban above this many likes per window', sec_dislike_max: 'Ban above this many dislikes per window', sec_follow_max: 'Ban above this many follows per window', sec_ip_multiplier: 'Per-IP limit = account limit ×',
       sec_window_seconds: 'Window (seconds)', sec_new_account_hours: 'Account is “brand new” for (hours)', sec_new_burst_max: 'New account: ban above this many likes+follows per window',
       sec_signup_max_per_ip: 'Ban signups above this many per IP', sec_signup_window_minutes: 'Signup window (minutes)', sec_login_fail_max: 'Failed logins that lock an account', sec_login_fail_ip_max: 'Failed logins that block an IP', sec_login_window_minutes: 'Failed-login window (minutes)',

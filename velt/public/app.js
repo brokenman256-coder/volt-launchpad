@@ -607,7 +607,11 @@ pages.wallet = async () => {
   const amount = el('input', { required: true, inputmode: 'decimal', placeholder: '20.00' });
   const network = el('select', {}, el('option', {}, 'TRC-20'), el('option', {}, 'ERC-20'));
   const address = el('input', { required: true, maxlength: 64, autocomplete: 'off', spellcheck: 'false' });
+  const e = w.earning;
   page('Wallet',
+    el('p', { class: 'muted small' }, e.rate ? `Views on your videos are earning ${usd(e.rate)} per 1,000.`
+      : !e.eligible ? `Views start earning at ${e.need.followers} followers and ${e.need.views} views. You have ${e.followers} and ${e.views}.`
+        : !e.budgetLeft ? 'Today\'s budget for view earnings is used up. It starts again tomorrow (UTC).' : 'Views are not earning money right now.'),
     el('div', { class: 'cards' },
       el('section', { class: 'card' }, el('h3', {}, 'Available'), el('div', { class: 'big' }, usd(w.available))),
       el('section', { class: 'card' }, el('h3', {}, 'Locked for payout'), el('div', { class: 'big' }, usd(w.locked)))),

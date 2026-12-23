@@ -19,7 +19,8 @@ export function videoCounts(videoId) {
   return {
     likes: Math.max(0, r.likes + adjustment('video', videoId, 'likes')),
     dislikes: Math.max(0, r.dislikes + adjustment('video', videoId, 'dislikes')),
-    views: get('SELECT COUNT(*) n FROM views WHERE video_id=?', videoId).n,
+    // Admin corrections are their own rows; counted views and money are never edited.
+    views: Math.max(0, get('SELECT COUNT(*) n FROM views WHERE video_id=?', videoId).n + get('SELECT COALESCE(SUM(delta),0) n FROM view_adjustments WHERE video_id=?', videoId).n),
     comments: get('SELECT COUNT(*) n FROM comments c JOIN users u ON u.id=c.user_id AND u.banned_at IS NULL WHERE c.video_id=? AND c.deleted_at IS NULL', videoId).n,
   };
 }

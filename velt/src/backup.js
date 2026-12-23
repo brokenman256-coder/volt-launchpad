@@ -103,11 +103,13 @@ export async function writeFullBackup(name, res) {
   res.end(Buffer.alloc(1024));
 }
 
+export function newestBackupAt() {
+  const b = listBackups()[0];
+  return b ? fs.statSync(path.join(BACKUP_DIR, `${b.name}.db`)).mtimeMs : 0;
+}
+
 export function startBackupTimer() {
-  const last = () => {
-    const b = listBackups()[0];
-    return b ? fs.statSync(path.join(BACKUP_DIR, `${b.name}.db`)).mtimeMs : 0;
-  };
+  const last = newestBackupAt;
   const check = () => {
     if (Date.now() - last() >= setting('backup_interval_hours') * 3600_000) backupSoon('timer');
   };
