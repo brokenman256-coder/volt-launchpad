@@ -1,4 +1,4 @@
-import { el, api, toast, act, usd, when, field, table, ask, graphs, icon, rich, ago } from './ui.js';
+import { el, api, toast, act, usd, when, field, table, ask, graphs, icon, rich, ago, art } from './ui.js';
 import * as posts from './posts.js';
 
 const main = document.getElementById('main');
@@ -31,30 +31,32 @@ function connect() {
 function links() {
   // [href, icon, label, badge, where] - where: 'extra' = sidebar + phone menu, 'top' = sidebar + phone top bar
   return [
-    ['#/', 'home', 'Home'], ['#/explore', 'search', 'Search', 0, 'top'], ['#/reels', 'reels', 'Reels'], ['#/inbox', 'inbox', 'Messages', state.unreadMessages],
-    ['#/notifications', 'heart', 'Notifications', state.unreadNotifications + state.followRequests, 'top'], ['#/upload', 'upload', 'Create'],
-    ['#/wallet', 'wallet', 'Wallet'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'],
+    ['#/', 'home', 'Home'], ['#/explore', 'search', 'Discover', 0, 'top'], ['#/reels', 'reels', 'Flow'], ['#/inbox', 'inbox', 'Messages', state.unreadMessages],
+    ['#/notifications', 'bell', 'Notifications', state.unreadNotifications + state.followRequests, 'top'], ['#/upload', 'upload', 'Create'],
+    ['#/wallet', 'wallet', 'Wallet'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'], ['#/interests', 'spark', 'Your interests', 0, 'extra'],
     ['#/cases', 'cases', 'My cases', 0, 'extra'], ['#/u/' + state.me.username, 'user', 'Profile'],
     ...(state.me.role === 'admin' ? [['/admin', 'admin', 'Admin', 0, 'extra']] : []),
   ];
 }
 const navItem = ([href, name, label, badge, extra]) => el('a', { href, title: label, class: `${(location.hash || '#/') === href ? 'on' : ''} ${extra === 'top' ? 'extra' : extra || ''}` },
   name === 'user' && state.me ? avatar(state.me, 26) : icon(name), el('span', { class: 'label' }, label), badge ? el('b', { class: 'badge' }, badge) : null);
-const brand = () => el('a', { href: '#/', class: 'brand', 'aria-label': `${state.siteName} home` }, state.siteName);
+const wordmark = (cls = '') => [el('img', { src: '/art/logo.svg', alt: '', class: 'logo' }), el('span', { class: cls }, state.siteName)];
+const brand = () => el('a', { href: '#/', class: 'brand', 'aria-label': `${state.siteName} home` }, wordmark());
 
 function drawNav() {
   topbar.replaceChildren(brand(), el('span', { class: 'grow' }), ...(state.me && !state.appealOnly
     ? [...links().filter((l) => l[4] === 'top').map(([h, i, l, b]) => [h, i, l, b]), ['#/more', 'menu', 'More']].map(navItem) : []));
-  if (!state.me) return nav.replaceChildren(brand(), ...[['#/', 'home', 'Home'], ['#/reels', 'reels', 'Reels'], ['#/explore', 'search', 'Search'], ['#/login', 'user', 'Log in'], ['#/register', 'upload', 'Sign up']].map(navItem));
+  if (!state.me) return nav.replaceChildren(brand(), ...[['#/', 'home', 'Home'], ['#/reels', 'reels', 'Flow'], ['#/explore', 'search', 'Discover'], ['#/login', 'user', 'Log in'], ['#/register', 'upload', 'Sign up']].map(navItem));
   if (state.appealOnly) return nav.replaceChildren(brand(), navItem(['#/cases', 'cases', 'My cases']));
   // Phones: six icons at the thumb, the rest behind the menu in the top bar.
   nav.replaceChildren(brand(), ...links().map(navItem));
 }
 
+const empty = (picture, title, text, ...extra) => el('div', { class: 'empty' }, el('img', { src: `/art/${picture}.svg`, alt: '', width: 260 }), el('h2', {}, title), text ? el('p', { class: 'muted' }, text) : null, extra);
 const page = (title, ...children) => main.replaceChildren(el('div', { class: 'page' }, title ? el('h1', {}, title) : null, children));
 const avatar = (u, size = 40) => (u.avatar
   ? el('img', { src: u.avatar, class: 'avatar', width: size, height: size, alt: '' })
-  : el('span', { class: 'avatar', style: `width:${size}px;height:${size}px` }, u.username[0].toUpperCase()));
+  : art(u.username, size));
 const userLink = (u, plain) => el('a', { href: `#/u/${u.username}`, class: plain ? 'name' : '' }, plain ? u.username : `@${u.username}`, u.isBot ? el('span', { class: 'tag' }, 'BOT') : null);
 
 async function report(targetType, targetId) {
@@ -73,7 +75,7 @@ function slide(video) {
   const views = el('span', {}, `${video.views} views`);
   posts.watchViews(player, video, (n) => { views.textContent = `${n} views`; });
   const likeN = el('small', {}, video.likes), dislikeN = el('small', {}, video.dislikes), commentN = el('small', {}, video.comments);
-  const likeB = el('button', { class: 'rail like', 'aria-label': 'Like' }, icon('heart'), likeN);
+  const likeB = el('button', { class: 'rail like', 'aria-label': 'Like' }, icon('spark'), likeN);
   const dislikeB = el('button', { class: 'rail dislike', 'aria-label': 'Dislike' }, icon('dislike'), dislikeN);
   const paint = () => {
     likeN.textContent = `${posts.topMood(video)} ${video.likes}`; dislikeN.textContent = video.dislikes;
@@ -107,14 +109,16 @@ function slide(video) {
       video.lock ? posts.lockPanel(video, (open) => node.replaceWith(slide(open))) : player,
       el('div', { class: 'meta' },
         el('div', { class: 'row' }, el('span', { class: 'ring' }, avatar(video.creator, 32)), userLink(video.creator), follow),
+        video.why ? el('div', { class: 'why' }, icon('spark'), video.why) : null,
         caption,
+        video.poll ? posts.pollBox(video) : null,
         el('div', { class: 'small' }, video.ai ? el('span', { class: 'tag' }, 'AI video') : null, video.featured ? el('span', { class: 'tag' }, 'Featured') : null,
           video.status === 'hidden' ? el('span', { class: 'tag' }, 'Hidden by admin') : null, views))),
     actions);
   // Nothing but the report button is useful until a locked post is opened.
   actions.append(likeB,
     el('button', { class: 'rail', 'aria-label': 'Comments', onclick: act(() => comments(video, commentN)) }, icon('comment'), commentN),
-    el('button', { class: 'rail', 'aria-label': 'Share', onclick: act(() => posts.share(video)) }, icon('inbox'), el('small', {}, 'Share')),
+    el('button', { class: 'rail', 'aria-label': 'Share', onclick: act(() => posts.share(video)) }, icon('share'), el('small', {}, 'Share')),
     posts.saveButton(video),
     dislikeB,
     video.mine
@@ -125,7 +129,15 @@ function slide(video) {
       }) }, icon('trash'), el('small', {}, 'Delete'))
       : el('button', { class: 'rail', 'aria-label': 'Report video', onclick: act(() => report('video', video.id)) }, icon('flag'), el('small', {}, 'Report')));
   if (video.lock) actions.replaceChildren(actions.lastElementChild);
-  else posts.moments(player, video, node.querySelector('.frame'));
+  else {
+    posts.moments(player, video, node.querySelector('.frame'));
+    node.querySelector('.frame').append(posts.controls(player));
+    if (!video.mine && state.me) actions.append(el('button', { class: 'rail', 'aria-label': 'Not interested', onclick: act(async () => {
+      await posts.notInterested(video);
+      node.nextElementSibling?.scrollIntoView({ behavior: 'smooth' });
+      node.remove();
+    }) }, icon('close'), el('small', {}, 'Less')));
+  }
   return node;
 }
 
@@ -155,7 +167,7 @@ async function comments(video, counter, changed) {
       Object.assign(c, await api('PUT', `/api/comments/${c.id}/like`, { liked: !c.liked }));
       heart.classList.toggle('active', c.liked);
       likes.textContent = c.likes ? `${c.likes} ${c.likes === 1 ? 'like' : 'likes'}` : '';
-    }) }, icon('heart'));
+    }) }, icon('spark'));
     const own = c.user.id === state.me?.id;
     return el('div', { class: `comment ${c.parentId ? 'reply-row' : ''}` }, avatar(c.user, c.parentId ? 24 : 32),
       el('div', { class: 'grow' }, el('div', {}, el('strong', {}, c.user.username), ' ', c.atMs === null ? null : el('span', { class: 'tag' }, `@ ${posts.stamp(c.atMs)}`), rich(c.body)),
@@ -217,8 +229,11 @@ function player(videos, more) {
 
 const pages = {};
 
+let homeTab = 'foryou';
 pages[''] = async () => {
-  let offset = 0, loading = false, done = false;
+  const seen = [];
+  let loading = false, done = false;
+  const following = homeTab === 'following';
   const list = el('div', { class: 'posts' });
   const playing = new IntersectionObserver((entries) => {
     for (const e of entries) { if (e.isIntersecting) e.target.play().catch(() => {}); else e.target.pause(); }
@@ -227,19 +242,28 @@ pages[''] = async () => {
   const load = async () => {
     if (loading || done) return;
     loading = true;
-    const { posts: rows } = await api('GET', `/api/home?offset=${offset}`);
-    offset += rows.length;
-    done = rows.length < 6;
-    rows.forEach((v) => list.append(posts.postCard(v, playing)));
-    end.textContent = done ? (offset ? 'You are all caught up.' : '') : '';
+    const { posts: rows } = await api('GET', `/api/home?tab=${following ? 'following' : 'foryou'}&seen=${seen.slice(-500).join(',')}`);
+    const fresh = rows.filter((v) => !seen.includes(v.id));
+    done = fresh.length < 6;
+    fresh.forEach((v) => { seen.push(v.id); list.append(posts.postCard(v, playing)); });
+    end.textContent = done && seen.length ? 'You are all caught up.' : '';
     loading = false;
   };
+  const tabs = state.me ? el('div', { class: 'segmented' }, [['foryou', 'For you'], ['following', 'Following']].map(([key, label]) =>
+    el('button', { class: key === homeTab ? 'on' : '', onclick: () => { homeTab = key; render(); } }, label))) : null;
   const tray = await posts.storyTray();
   await load();
   const aside = el('aside', { class: 'suggest' });
+  const trends = el('div', {});
+  api('GET', '/api/trends').then(({ tags }) => {
+    if (tags.length) trends.replaceChildren(el('h3', { class: 'muted' }, 'Trending this week'),
+      el('div', { class: 'chips' }, tags.map((t) => el('a', { class: 'chip', href: `#/tag/${encodeURIComponent(t.tag)}` }, `#${t.tag}`, el('small', {}, t.posts)))));
+  }).catch(() => {});
+  const people = el('div', {});
+  aside.append(people, trends);
   if (state.me) api('GET', '/api/suggestions').then(({ users }) => {
     if (!users.length) return;
-    aside.replaceChildren(el('h3', { class: 'muted' }, 'Suggested for you'), ...users.map((u) => {
+    people.replaceChildren(el('h3', { class: 'muted' }, 'Suggested for you'), ...users.map((u) => {
       const button = el('button', { class: 'link accent', onclick: act(async () => {
         const r = await api('POST', `/api/users/${u.username}/follow`, {});
         button.textContent = r.requested ? 'Requested' : 'Following';
@@ -248,8 +272,8 @@ pages[''] = async () => {
       return el('div', { class: 'row' }, avatar(u, 36), el('div', { class: 'grow' }, userLink(u, true), el('div', { class: 'muted small' }, `${u.followers} ${u.followers === 1 ? 'follower' : 'followers'}`)), button);
     }));
   }).catch(() => {});
-  main.replaceChildren(el('div', { class: 'home' }, el('div', { class: 'column' }, tray, list,
-    offset ? null : el('div', { class: 'card center' }, el('h2', {}, 'Nothing to see yet'), el('p', {}, 'Be the first to post.'), el('a', { class: 'button', href: '#/upload' }, 'Create a post')),
+  main.replaceChildren(el('div', { class: 'home' }, el('div', { class: 'column' }, tray, tabs, list,
+    seen.length ? null : empty('empty-feed', 'Nothing to see yet', following ? 'Follow people to fill this tab.' : 'Be the first to post.', el('a', { class: 'button', href: following ? '#/explore' : '#/upload' }, following ? 'Discover people' : 'Create a post')),
     end), aside));
   const more = new IntersectionObserver((e) => e[0].isIntersecting && load(), { rootMargin: '600px' });
   more.observe(end);
@@ -257,17 +281,19 @@ pages[''] = async () => {
 };
 
 pages.reels = async () => {
-  let offset = 0, loading = false;
+  const seen = new Set();
+  let loading = false;
   const load = async () => {
     if (loading) return [];
     loading = true;
-    const { videos } = await api('GET', `/api/feed?offset=${offset}`);
-    offset += videos.length;
+    const { videos } = await api('GET', `/api/feed?seen=${[...seen].slice(-500).join(',')}`);
+    const fresh = videos.filter((v) => !seen.has(v.id));
+    fresh.forEach((v) => seen.add(v.id));
     loading = false;
-    return videos;
+    return fresh;
   };
   const first = await load();
-  if (!first.length) return page('No reels yet', el('p', {}, 'Be the first to post.'), el('a', { class: 'button', href: '#/upload/video' }, 'Upload a reel'));
+  if (!first.length) return page(null, empty('empty-feed', 'No videos yet', 'Be the first to post.', el('a', { class: 'button', href: '#/upload/video' }, 'Upload a video')));
   player(first, load);
 };
 
@@ -281,7 +307,7 @@ pages.v = async (id) => {
 
 function authForm(title, fields, submit, send, footer) {
   const inputs = Object.fromEntries(fields.map(([name, , type, auto]) => [name, el('input', { type, autocomplete: auto, required: name !== 'displayName' })]));
-  page(null, el('div', { class: 'auth' }, el('div', { class: 'brand big-brand' }, state.siteName), el('h1', {}, title), el('form', { class: 'card', onsubmit: act(async () => {
+  page(null, el('div', { class: 'auth' }, el('img', { src: '/art/hero.svg', alt: '', class: 'hero' }), el('div', { class: 'brand big-brand' }, wordmark()), el('h1', {}, title), el('form', { class: 'card', onsubmit: act(async () => {
     await send(Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])));
   }) }, fields.map(([name, label]) => field(label, inputs[name])), el('button', {}, submit)), footer));
 }
@@ -299,7 +325,9 @@ pages.explore = async () => {
   const results = el('div', {});
   const input = el('input', { type: 'search', placeholder: 'Search', maxlength: 60, 'aria-label': 'Search people and posts' });
   const { posts: popular } = await api('GET', '/api/explore');
-  const show = () => results.replaceChildren(popular.length ? grid(popular, 'explore') : el('p', { class: 'muted' }, 'Nothing to explore yet.'));
+  const show = () => results.replaceChildren(popular.length ? grid(popular, 'explore') : empty('empty-feed', 'Nothing to discover yet'));
+  const chips = el('div', { class: 'chips' });
+  api('GET', '/api/trends').then(({ tags }) => chips.replaceChildren(...tags.map((t) => el('a', { class: 'chip', href: `#/tag/${encodeURIComponent(t.tag)}` }, `#${t.tag}`)))).catch(() => {});
   page(null, el('form', { class: 'row search', onsubmit: act(async () => {
     const q = input.value.trim();
     if (!q) return show();
@@ -308,7 +336,7 @@ pages.explore = async () => {
     results.replaceChildren(
       el('h2', {}, 'People'), r.users.length ? el('div', { class: 'list' }, r.users.map(person)) : el('p', { class: 'muted' }, 'No people found.'),
       el('h2', {}, 'Posts'), r.videos.length ? grid(r.videos) : el('p', { class: 'muted' }, 'No posts found.'));
-  }) }, input, el('button', {}, 'Search')), results);
+  }) }, input, el('button', {}, 'Search')), chips, results);
   show();
 };
 pages.search = pages.explore;
@@ -327,10 +355,37 @@ pages.tag = async (tag) => {
   page(`#${r.tag}`, el('p', { class: 'muted' }, `${r.posts.length} ${r.posts.length === 1 ? 'post' : 'posts'}`), r.posts.length ? grid(r.posts) : null);
 };
 
+pages.interests = async () => {
+  if (needLogin()) return;
+  const r = await api('GET', '/api/interests');
+  const toggle = el('input', { type: 'checkbox', checked: r.personalize, onchange: act(async () => {
+    await api('PATCH', '/api/interests', { personalize: toggle.checked });
+    toast(toggle.checked ? 'Your feed is personalised' : 'Your feed now shows newest first');
+  }) });
+  const bars = r.topics.map((t) => {
+    const fill = el('i', {});
+    fill.style.width = `${Math.max(6, Math.round(t.strength * 100))}%`;
+    return el('div', { class: 'interest' }, el('span', {}, t.name), el('b', {}, fill));
+  });
+  page('Your interests',
+    el('p', { class: 'muted' }, 'This is what your feed has learned from what you watch, like, comment on, save and follow here. Only you see it.'),
+    el('label', { class: 'check' }, toggle, 'Show me more of what I enjoy'),
+    r.topics.length || r.creators.length ? [
+      bars.length ? [el('h2', {}, 'Topics'), bars] : null,
+      r.creators.length ? [el('h2', {}, 'Creators'), el('div', { class: 'list' }, r.creators.map(person))] : null,
+      r.formats.length ? el('p', {}, `You mostly enjoy: ${r.formats.join(', ')}`) : null,
+    ] : empty('empty-feed', 'Still learning', 'Watch and like a few posts and they will show up here.'),
+    el('button', { class: 'ghost', onclick: act(async () => {
+      if (!(await ask('Forget what was learned? Your likes and follows stay.', [], 'Reset'))) return;
+      await api('DELETE', '/api/interests');
+      render();
+    }) }, 'Reset my interests'));
+};
+
 pages.saved = async () => {
   if (needLogin()) return;
   const r = await api('GET', '/api/saved');
-  page('Saved', el('p', { class: 'muted' }, 'Only you can see what you saved.'), r.posts.length ? grid(r.posts) : el('p', {}, 'Nothing saved yet.'));
+  page('Saved', el('p', { class: 'muted' }, 'Only you can see what you saved.'), r.posts.length ? grid(r.posts) : empty('empty-saved', 'Nothing saved yet', 'Tap the bookmark on a post to keep it here.'));
 };
 
 pages.follows = async (name, which = 'followers') => {
@@ -418,7 +473,7 @@ pages.inbox = async () => {
     list.replaceChildren(...(chats.length ? chats.map((c) => el('a', { class: 'row item', href: `#/chat/${c.user.username}` }, avatar(c.user),
       el('div', { class: 'grow' }, el('strong', {}, `@${c.user.username}`), el('div', { class: 'muted small clip' }, (c.last.mine ? 'You: ' : '') + (c.last.removed ? 'Message removed' : c.last.body || 'Shared a post'))),
       c.unread ? el('b', { class: 'badge' }, c.unread) : null))
-      : [el('p', { class: 'muted' }, 'No messages yet. Open a profile and press Message.')]));
+      : [empty('empty-inbox', 'No messages yet', 'Open a profile and press Message.')]));
   };
   page('Inbox', list);
   liveHandler = (type) => type === 'message' && load();
@@ -520,7 +575,16 @@ pages.more = () => {
     el('a', { class: 'row item', href }, icon(name), el('span', { class: 'grow' }, label), badge ? el('b', { class: 'badge' }, badge) : null))));
 };
 
-async function render() {
+// One screen is drawn at a time, so a slow earlier screen can never paint over a newer one.
+let drawing = Promise.resolve();
+// Changes that arrive before the next draw starts share it: redrawing the same screen twice would wipe a half-filled form.
+let waiting = false;
+function render() {
+  if (!waiting) { waiting = true; drawing = drawing.then(() => { waiting = false; return draw(); }).catch(() => {}); }
+  return drawing;
+}
+
+async function draw() {
   cleanup.splice(0).forEach((fn) => fn());
   liveHandler = null;
   const [name = '', ...args] = location.hash.replace(/^#\/?/, '').split('/');

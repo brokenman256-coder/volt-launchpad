@@ -41,6 +41,9 @@ expire after 24 hours, comments with replies and likes, @mentions, saved posts, 
 and following lists, private accounts with follow requests, wallet and payouts, studio graphs.
 Not included: live video, calls, shopping and ads.
 
+Short videos are called **Flow** in the menus. Also: polls on posts, trending hashtags, a seek bar and playback speed on videos,
+and original artwork in `public/art/`.
+
 **Velt's own twists:** pin a comment to a moment in a video and it pops up there; give a like a mood;
 lock a post behind a price (paid from the viewer's wallet straight to the creator, no platform cut, no automatic refunds);
 or seal it as a time capsule until a date. Locked posts stay on this computer, never on Cloudflare.
@@ -50,6 +53,14 @@ If a creator deletes a locked post, buyers lose it; refund from the admin wallet
 - Cloudflare holds reels only; photos and stories stay in `data/media/`.
 - Photos are redrawn in the browser before upload, which removes camera location data (GIFs and videos are sent as they are).
 - An expired story leaves the site; its file stays on disk.
+
+## For You
+
+The feed puts posts like the ones you enjoy first. It learns only from activity on this site: what you watch and for how long,
+likes, dislikes, comments, saves, shares, unlocks, follows and "Less like this". It goes by hashtags, caption words, creator,
+format and what people with similar likes enjoyed; it does not look inside the video. Every person can see what was learned,
+reset it or switch it off under **Your interests**. By default matching posts come first for as long as there are any;
+Admin → Settings can mix in a percentage of other posts.
 
 ## How the rules work
 

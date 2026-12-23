@@ -158,6 +158,7 @@ button.half{position:absolute;top:0;bottom:0;width:35%;background:none;border-ra
 .story input{background:transparent;border-color:#666;color:#fff;border-radius:22px}.story button.ghost{background:#262626;color:#fff}
 .segmented{display:flex;justify-content:center;gap:4px;margin-bottom:16px}
 .segmented a{padding:8px 20px;border-radius:20px;color:var(--muted);font-weight:600}.segmented a.on{background:var(--soft);color:var(--text)}
+.segmented button{background:none;color:var(--muted);border-radius:20px;padding:8px 20px}.segmented button.on{background:var(--ring);color:#fff}
 .previews{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.previews:empty{display:none}
 .previews img,.previews video{height:120px;width:96px;object-fit:cover;border-radius:6px;flex:none}
 .search{margin-bottom:12px}
@@ -213,5 +214,94 @@ details summary{cursor:pointer;margin-bottom:8px;color:var(--muted)}
   .buttons>*{flex:0 0 auto}
   .grid{gap:4px}
   .thread{height:calc(100dvh - 210px)}
+  #toast{bottom:24px}
+}
+
+/* ---------- Velt identity: ink, teal, violet and coral; rounded tiles; floating dock ---------- */
+:root{--bg:#f6f3ee;--surface:#fff;--soft:#ebe6f3;--line:#e3ddd3;--text:#17142b;--muted:#6d6880;--accent:#6d47e8;--like:#ff5a4e;
+  --ring:linear-gradient(135deg,#12b8a6,#7c5cf0 55%,#ff6b5e);--nav:60px}
+@media(prefers-color-scheme:dark){:root{--bg:#100e1c;--surface:#1a1730;--soft:#262240;--line:#2e2a4a;--text:#f3f1ff;--muted:#a7a2c3;--accent:#9d7bff}}
+body{background-image:radial-gradient(900px 500px at 100% -10%,rgba(124,92,240,.14),transparent 70%),radial-gradient(700px 500px at -10% 110%,rgba(18,184,166,.14),transparent 70%);background-attachment:fixed}
+html,body{font-family:ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,Roboto,sans-serif}
+button,.button{border-radius:999px}
+button:not([class]),a.button:not(.ghost){background-image:linear-gradient(135deg,#6d47e8,#9a4fd6)}
+input,textarea,select{border-radius:14px}
+input[type=range]{padding:0;border:0;background:none;accent-color:#22d3c5}
+.brand{display:inline-flex;align-items:center;gap:8px;font:800 24px/1 ui-rounded,"SF Pro Rounded","Segoe UI",system-ui,sans-serif;letter-spacing:-1px}
+.logo{width:32px;height:32px}
+.big-brand{font-size:40px;justify-content:center}.big-brand .logo{width:48px;height:48px}
+.hero{width:min(280px,80vw);height:auto;display:block;margin:-3vh auto 0}
+.empty{text-align:center;padding:24px 12px}.empty img{max-width:80%;height:auto}.empty h2{margin:8px 0 4px;font-size:20px}
+
+/* squircle faces and tiles */
+.avatar{border-radius:36%}.ring{border-radius:40%}.ring>.avatar{border-width:2px}
+.card{border-radius:22px;box-shadow:0 8px 30px rgba(23,20,43,.07)}
+.item{border-radius:16px}
+dialog{border-radius:24px}
+.bubble{border-radius:18px 18px 18px 4px}.bubble.mine{border-radius:18px 18px 4px 18px;background:linear-gradient(135deg,#6d47e8,#9a4fd6)}
+.tray{border:0;padding:14px 12px 6px}
+button.bubble-story .ring{transform:rotate(-4deg)}button.bubble-story:nth-child(even) .ring{transform:rotate(4deg)}
+.post{margin:0 10px 18px;border:1px solid var(--line);border-radius:26px;background:var(--surface);overflow:hidden;box-shadow:0 12px 34px rgba(23,20,43,.09)}
+.media{margin:0 8px;border-radius:20px}
+.bar{gap:8px;padding:10px 10px 4px}
+.bar button.act{background:var(--soft);border-radius:999px;padding:7px 12px}.bar button.act .ico{width:22px;height:22px}
+.under{padding:2px 14px}
+button.like.active .ico,button.rail.like.active .ico{fill:var(--like);stroke:var(--like)}
+.why{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--accent);padding:10px 14px 0}.why .ico{width:14px;height:14px;fill:currentColor}
+.meta .why{padding:0 0 6px;color:#7ff5e6}
+
+/* video stage with a glass action bar */
+button.rail{background:rgba(16,14,28,.45);backdrop-filter:blur(8px);border-radius:18px;padding:8px 0;min-width:52px;color:#fff;filter:none}
+button.rail .ico{width:25px;height:25px}
+.actions{gap:8px;bottom:56px}
+.meta{padding-bottom:52px}
+.controls{position:absolute;left:12px;right:12px;bottom:10px;display:flex;align-items:center;gap:8px;z-index:3}
+.controls input{flex:1;height:18px}
+button.speed{background:rgba(16,14,28,.65);color:#fff;padding:3px 10px;font-size:12px;min-width:44px}
+
+.poll{display:flex;flex-direction:column;gap:6px;padding:10px 10px 0;pointer-events:auto}
+.poll button{position:relative;display:flex;justify-content:space-between;gap:8px;background:var(--soft);color:var(--text);text-align:left;overflow:hidden;border-radius:12px}
+.poll button i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,rgba(18,184,166,.45),rgba(124,92,240,.45));transition:width .4s}
+.poll button span,.poll button b{position:relative;overflow-wrap:anywhere}.poll button.on{outline:2px solid var(--accent)}
+.poll button:not([class]){background-image:none}
+.meta .poll{padding:0 0 6px}.meta .poll button{background-color:rgba(16,14,28,.6);color:#fff}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.chips:empty{display:none}
+.chip{display:inline-flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-weight:600;color:var(--text)}.chip small{color:var(--muted)}
+.interest{display:flex;align-items:center;gap:12px;margin-bottom:10px}.interest span{width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.interest b{flex:1;height:12px;background:var(--soft);border-radius:9px;overflow:hidden}.interest i{display:block;height:100%;background:var(--ring);border-radius:9px}
+
+/* spaced tiles; on Discover every sixth one is large */
+.grid{gap:8px;grid-auto-flow:dense}
+.grid a{border-radius:16px}
+.grid.explore a:nth-child(6n+1){grid-column:span 2;grid-row:span 2}
+
+/* floating dock on phones */
+#nav{left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));height:var(--nav);padding:0 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface);box-shadow:0 10px 30px rgba(0,0,0,.25)}
+#nav a.on:not(.brand){color:var(--accent)}
+#nav a.on .avatar{outline:2px solid var(--accent)}
+#nav a[href="#/upload"] .ico{background:var(--ring);color:#fff;border-radius:50%;padding:8px;width:40px;height:40px}
+#main{padding-bottom:calc(var(--nav) + 20px + env(safe-area-inset-bottom))}
+body.reels #main{padding-bottom:0}
+.feed{height:calc(100dvh - var(--nav) - 18px - env(safe-area-inset-bottom))}
+#topbar{background:var(--bg)}
+#toast{border-radius:999px;bottom:calc(var(--nav) + 24px)}
+.admin #nav{display:none}
+
+@media(min-width:900px){
+  .post{margin:0 0 22px}
+  .home .column{max-width:500px}
+  #nav{left:12px;top:12px;bottom:12px;right:auto;width:calc(var(--side) - 24px);height:auto;border-radius:28px;padding:10px;overflow-y:auto}
+  #nav .brand{display:inline-flex;padding:14px 12px 18px}
+  #nav a:not(.brand){border-radius:999px;padding:10px 14px}
+  #nav a.on:not(.brand){background:var(--ring);color:#fff}
+  #nav a.on .avatar{outline-color:#fff}
+  #nav a[href="#/upload"] .ico{background:none;color:inherit;padding:0;width:24px;height:24px}
+  body:not(.admin) #main{padding:0}
+  .feed{height:100dvh}
+  .slide{background:transparent}
+  .frame{border-radius:28px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+  .actions{bottom:auto}
+  button.rail{background:var(--surface);color:var(--text);border:1px solid var(--line)}
+  .page{padding:32px 20px}
   #toast{bottom:24px}
 }

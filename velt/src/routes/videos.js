@@ -32,10 +32,16 @@ route('POST', '/api/uploads', { auth: 'user' }, ({ user, body }) => {
   const price = body.price ? dollarsToCents(body.price) : 0;
   const opensAt = body.opensAt ? int(body.opensAt, 'opensAt') : null;
   if (kind === 'story' && (price || opensAt)) fail(400, 'Stories cannot be locked');
+  let poll = null;
+  if (body.poll !== undefined && body.poll !== null) {
+    if (kind === 'story' || !Array.isArray(body.poll) || body.poll.length < 2 || body.poll.length > 4) fail(400, 'A poll needs 2 to 4 choices');
+    poll = body.poll.map((o) => text(o, { name: 'Poll choice', min: 1, max: 40 }));
+  }
   if (price > 50_000) fail(400, 'A locked post can cost at most $500');
   if (opensAt && (opensAt <= now() || opensAt > now() + 366 * 86400_000)) fail(400, 'Pick an opening time within the next year');
   const id = run("INSERT INTO videos(user_id,caption,is_ai,kind,status,created_at,price_cents,opens_at) VALUES(?,?,?,?,'uploading',?,?,?)",
     user.id, caption, body.isAi ? 1 : 0, kind, now(), price, opensAt).lastInsertRowid;
+  if (poll) run('INSERT INTO polls(video_id,options) VALUES(?,?)', id, JSON.stringify(poll));
   return { id: Number(id) };
 });
 
@@ -130,11 +136,6 @@ route('POST', '/api/videos/:id/cloudflare-complete', { auth: 'user' }, async ({ 
   const v = get('SELECT * FROM videos WHERE id=? AND user_id=?', int(params.id), user.id);
   if (!v) fail(404, 'Video not found');
   return { status: await refreshUpload(v.id) };
-});
-
-route('GET', '/api/feed', {}, ({ user, query }) => {
-  const offset = Math.max(0, int(query.get('offset') || 0, 'offset'));
-  return { videos: listVideos(user, "AND v.kind='video' ORDER BY v.featured DESC, v.id DESC", [], 8, offset) };
 });
 
 route('GET', '/api/videos/:id', {}, ({ user, params }) => ({ video: videoCard(videoFor(int(params.id), user), user) }));

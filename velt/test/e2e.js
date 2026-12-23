@@ -512,6 +512,48 @@ async function main() {
   const changed = (await sam.put(`/api/videos/${lockedId}/reaction`, { kind: 'like', mood: 'lol' })).data;
   check('mood rides on the one like', moody.likes === 1 && changed.likes === 1 && changed.moods.lol === 1 && !changed.moods.fire, changed);
 
+  section('For You: learns from activity, stays private, can be reset');
+  const chef = client('10.8.0.1'), biker = client('10.8.0.2'), fan = client('10.8.0.3');
+  await reg(chef, 'chef'); await reg(biker, 'biker'); await reg(fan, 'fan');
+  const makeVideo = async (who, caption, extra = {}) => {
+    const id = (await who.post('/api/uploads', { kind: 'video', size: video.length, filename: 'v.mp4', caption, ...extra })).data.id;
+    await who.put(`/api/uploads/${id}/file`, video);
+    return id;
+  };
+  const cook1 = await makeVideo(chef, 'Pasta night #cooking'), cook2 = await makeVideo(chef, 'Soup #cooking');
+  const bike = await makeVideo(biker, 'Downhill #bikes'), bikeNew = await makeVideo(biker, 'Trail #bikes');
+  const order = async () => (await fan.get('/api/feed')).data.videos.map((v) => v.id);
+  await fan.put(`/api/videos/${cook1}/reaction`, { kind: 'like' });
+  await fan.post(`/api/videos/${bike}/watch`, { ratio: 0.05 });
+  const mine = (await fan.get('/api/feed')).data.videos;
+  check('more of what you liked comes first, with the reason', mine[0].id === cook2 && /cooking|creator|liked/i.test(mine[0].why), mine.slice(0, 3).map((v) => [v.id, v.why]));
+  check('what you already saw moves back', (await order()).indexOf(cook1) !== 0);
+  check('another person is not affected', (await biker.get('/api/feed')).data.videos[0].id !== cook2);
+  const seenNext = (await fan.get(`/api/feed?seen=${cook2}`)).data.videos.map((v) => v.id);
+  check('next page never repeats what is shown', !seenNext.includes(cook2), seenNext);
+  const learned = (await fan.get('/api/interests')).data;
+  check('interests page shows what was learned', learned.topics.some((t) => t.name === '#cooking') && learned.creators[0]?.username === 'chef', learned);
+  await fan.put(`/api/videos/${cook2}/not-interested`, {});
+  check('"not interested" removes the post', !(await order()).includes(cook2));
+  check('watch reports never change view counts', (await biker.get(`/api/videos/${bike}`)).data.video.views === 0);
+  await fan.del('/api/interests');
+  check('reset forgets it', (await fan.get('/api/interests')).data.topics.length === 0 && (await order()).includes(cook2));
+  await fan.patch('/api/interests', { personalize: false });
+  const plain = (await fan.get('/api/feed')).data.videos.map((v) => v.id);
+  check('switched off: newest first', plain[0] === bikeNew && plain.indexOf(bikeNew) < plain.indexOf(cook1), plain.slice(0, 3));
+  check('following tab holds only followed people', (await fan.get('/api/home?tab=following')).data.posts.every((p) => p.following || p.mine));
+  check('trending counts tags', (await fan.get('/api/trends')).data.tags.some((t) => t.tag === 'cooking' && t.posts === 2));
+
+  section('Polls');
+  check('a poll needs 2 to 4 choices', (await chef.post('/api/uploads', { kind: 'video', size: 10, filename: 'v.mp4', poll: ['only one'] })).status === 400);
+  const pollId = await makeVideo(chef, 'Which? #cooking', { poll: ['Salt', 'Pepper'] });
+  check('results are hidden before voting', (await fan.get(`/api/videos/${pollId}`)).data.video.poll.options.every((o) => o.votes === null));
+  await fan.put(`/api/videos/${pollId}/vote`, { choice: 0 });
+  const voted = (await fan.put(`/api/videos/${pollId}/vote`, { choice: 1, votes: 500 })).data.poll;
+  check('one vote per person, counted from rows', voted.options[0].votes === 0 && voted.options[1].votes === 1 && voted.mine === 1, voted);
+  check('bad choice refused', (await fan.put(`/api/videos/${pollId}/vote`, { choice: 7 })).status === 400);
+  check('artwork is served', (await anon.get('/art/hero.svg')).status === 200);
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

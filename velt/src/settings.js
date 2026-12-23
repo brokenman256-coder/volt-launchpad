@@ -10,6 +10,7 @@ export const SETTINGS = {
   max_upload_mb: [100, 1, 200],
   max_video_seconds: [180, 5, 600],
   backup_interval_hours: [6, 1, 168],
+  foryou_discovery_percent: [0, 0, 100],
   // Security bot: going OVER a number bans the account immediately.
   sec_like_max: [30, 1, 100000],
   sec_dislike_max: [20, 1, 100000],
@@ -36,6 +37,7 @@ export const SETTINGS = {
   rl_chat: [30, 1, 100000],
   rl_report: [10, 1, 100000],
   rl_payout: [5, 1, 100000],
+  rl_watch: [240, 1, 100000],
 };
 
 export function setting(name) {

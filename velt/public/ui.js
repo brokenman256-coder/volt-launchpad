@@ -1,6 +1,6 @@
 // Shared DOM helpers. User content only ever goes in as text nodes, never as HTML.
 export function el(tag, attrs = {}, ...children) {
-  const svg = ['svg', 'path', 'rect', 'line', 'text', 'g', 'circle'].includes(tag);
+  const svg = ['svg', 'path', 'rect', 'line', 'text', 'g', 'circle', 'defs', 'linearGradient', 'stop'].includes(tag);
   const node = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === false || v === null || v === undefined) continue;
@@ -14,10 +14,11 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 const ICONS = {
-  home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
-  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5',
-  upload: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM12 8v8M8 12h8',
-  inbox: 'M21 3 3 10.5l7 3 3 7.5zM10 13.5 21 3',
+  home: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z',
+  search: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.500 8.500l-2 5-5 2 2-5z',
+  upload: 'M12 5v14M5 12h14',
+  inbox: 'M4 5h13a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 11h.010M11 11h.010M15 11h.010',
+  share: 'M14 5l7 6-7 6v-4c-6 0-9 2-11 6 0-7 4-10 11-10z',
   bell: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
   wallet: 'M4 6h14v3M4 6v13h17V9H4zM16 14h2',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -30,13 +31,29 @@ const ICONS = {
   dots: 'M5 12h.010M12 12h.010M19 12h.010',
   close: 'M6 6l12 12M18 6 6 18',
   stack: 'M8 8h12v12H8zM4 16V4h12',
-  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  spark: 'M12 2.5c1.1 5.6 3.9 8.4 9.5 9.5-5.6 1.100-8.400 3.900-9.500 9.500-1.100-5.600-3.900-8.400-9.500-9.500C8.100 10.900 10.900 8.100 12 2.500z',
+  speed: 'M4 17a8 8 0 1 1 16 0M12 17l4-5',
   dislike: 'M7 4v10M7 4h10l3 9a2 2 0 0 1-2 2h-4l1 4a2 2 0 0 1-3 1l-5-6H3V4z',
   comment: 'M12 3a9 9 0 0 1 0 18c-1.6 0-3-.4-4.300-1L3 21l1.200-4.500A9 9 0 0 1 12 3z',
   flag: 'M5 21V4M5 4h12l-2 4 2 4H5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',
   grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
 };
+/** Generated artwork for people without a photo: colors and shapes come from the username, so it is always the same. */
+export function art(name, size) {
+  let h = 2166136261;
+  for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  const pick = (shift, mod) => (h >>> shift) % mod;
+  const hue = pick(0, 360), id = `a${h.toString(36)}`;
+  return el('svg', { viewBox: '0 0 40 40', width: size, height: size, class: 'avatar art', 'aria-hidden': 'true' },
+    el('defs', {}, el('linearGradient', { id, x1: 0, y1: 0, x2: 1, y2: 1 },
+      el('stop', { 'stop-color': `hsl(${hue} 80% 55%)` }), el('stop', { offset: 1, 'stop-color': `hsl(${(hue + 70 + pick(9, 90)) % 360} 75% 45%)` }))),
+    el('rect', { width: 40, height: 40, fill: `url(#${id})` }),
+    el('circle', { cx: 6 + pick(3, 28), cy: 5 + pick(7, 12), r: 8 + pick(11, 8), fill: '#fff', opacity: .22 }),
+    el('path', { d: `M0 ${26 + pick(5, 8)}Q${10 + pick(13, 20)} ${14 + pick(17, 14)} 40 ${24 + pick(21, 10)}V40H0Z`, fill: '#000', opacity: .18 }),
+    el('text', { x: 20, y: 26.500, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 800, fill: '#fff' }, name[0].toUpperCase()));
+}
+
 export const icon = (name) => el('svg', { viewBox: '0 0 24 24', class: 'ico', 'aria-hidden': 'true' }, el('path', { d: ICONS[name] }));
 
 /** Caption text with #hashtags and @mentions as links. Everything stays a text node. */

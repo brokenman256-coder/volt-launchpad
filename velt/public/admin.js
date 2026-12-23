@@ -192,7 +192,7 @@ const views = {
     const { settings } = await api('GET', '/api/admin/settings');
     const LABELS = {
       site_name: 'Site name', maintenance_mode: 'Maintenance mode (1 = on)', earn_rate_cents_per_1000: 'Earn rate: cents per 1,000 views', min_payout_cents: 'Minimum payout (cents)', payout_fee_cents: 'Payout fee (cents)',
-      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours',
+      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
       sec_like_max: 'Ban above this many likes per window', sec_dislike_max: 'Ban above this many dislikes per window', sec_follow_max: 'Ban above this many follows per window', sec_ip_multiplier: 'Per-IP limit = account limit ×',
       sec_window_seconds: 'Window (seconds)', sec_new_account_hours: 'Account is “brand new” for (hours)', sec_new_burst_max: 'New account: ban above this many likes+follows per window',
       sec_signup_max_per_ip: 'Ban signups above this many per IP', sec_signup_window_minutes: 'Signup window (minutes)', sec_login_fail_max: 'Failed logins that lock an account', sec_login_fail_ip_max: 'Failed logins that block an IP', sec_login_window_minutes: 'Failed-login window (minutes)',

@@ -107,12 +107,17 @@ for (const [table, column, type] of [
   ['comments', 'parent_id', 'INTEGER'], ['messages', 'video_id', 'INTEGER'],
   ['videos', 'price_cents', 'INTEGER NOT NULL DEFAULT 0'], ['videos', 'opens_at', 'INTEGER'], // locked posts, time capsules
   ['comments', 'at_ms', 'INTEGER'], ['reactions', 'mood', 'TEXT'],
+  ['users', 'personalize', 'INTEGER NOT NULL DEFAULT 1'], ['users', 'interests_reset_at', 'INTEGER NOT NULL DEFAULT 0'],
 ]) if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS post_media(video_id INTEGER NOT NULL, position INTEGER NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(video_id, position));
 CREATE TABLE IF NOT EXISTS follow_requests(follower_id INTEGER NOT NULL, followee_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(follower_id, followee_id));
 CREATE TABLE IF NOT EXISTS saves(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
 CREATE TABLE IF NOT EXISTS comment_likes(user_id INTEGER NOT NULL, comment_id INTEGER NOT NULL, ip TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, comment_id));
+CREATE TABLE IF NOT EXISTS watches(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, best_ratio REAL NOT NULL, times INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
+CREATE TABLE IF NOT EXISTS hidden_posts(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
+CREATE TABLE IF NOT EXISTS polls(video_id INTEGER PRIMARY KEY, options TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS poll_votes(video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, choice INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(video_id, user_id));
 CREATE TABLE IF NOT EXISTS unlocks(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, price_cents INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
 CREATE TABLE IF NOT EXISTS story_views(story_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
 `);

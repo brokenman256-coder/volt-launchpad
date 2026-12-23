@@ -8,14 +8,61 @@ export const setup = (context) => { app = context; };
 
 /** Counts a view once the viewer has really watched (2s, or most of a very short clip). */
 export function watchViews(player, video, onCount) {
-  let watched = 0, last = null, counted = false;
+  let watched = 0, last = null, counted = false, length = 0, told = 0;
+  // How much was watched, sent when playback stops. It only tunes this person's own feed.
+  player.addEventListener('pause', () => {
+    if (!app.state().me || video.mine || !length || watched < 0.3 || watched - told < 0.3) return;
+    told = watched;
+    api('POST', `/api/videos/${video.id}/watch`, { ratio: Math.min(1, watched / length) }).catch(() => {});
+  });
   player.addEventListener('timeupdate', () => {
+    if (Number.isFinite(player.duration)) length = player.duration;
     if (last !== null && player.currentTime > last) watched += player.currentTime - last;
     last = player.currentTime;
     if (counted || !app.state().me || video.kind !== 'video' || watched < Math.min(2, (player.duration || 2) * 0.8)) return;
     counted = true;
     api('POST', `/api/videos/${video.id}/view`, {}).then((r) => onCount(r.views)).catch(() => {});
   });
+}
+
+export async function notInterested(video) {
+  if (app.needLogin()) return;
+  await api('PUT', `/api/videos/${video.id}/not-interested`, {});
+  toast('You will see less like this');
+}
+
+/** Seek bar and speed button for videos. */
+export function controls(player) {
+  const seek = el('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Seek' });
+  const rates = [1, 1.5, 2, 0.5];
+  const speed = el('button', { class: 'speed', 'aria-label': 'Playback speed', onclick: () => {
+    player.playbackRate = rates[(rates.indexOf(player.playbackRate) + 1) % rates.length];
+    speed.textContent = `${player.playbackRate}×`;
+  } }, '1×');
+  player.addEventListener('timeupdate', () => { if (player.duration && document.activeElement !== seek) seek.value = (player.currentTime / player.duration) * 1000; });
+  seek.addEventListener('input', () => { if (player.duration) player.currentTime = (seek.value / 1000) * player.duration; });
+  seek.addEventListener('change', () => seek.blur());
+  return el('div', { class: 'controls' }, seek, speed);
+}
+
+export function pollBox(video) {
+  const box = el('div', { class: 'poll' });
+  const paint = () => {
+    const { options, mine } = video.poll;
+    const total = options.reduce((n, o) => n + (o.votes || 0), 0);
+    box.replaceChildren(...options.map((o, i) => {
+      const percent = o.votes === null ? null : total ? Math.round((o.votes / total) * 100) : 0;
+      const fill = el('i', {});
+      fill.style.width = `${percent || 0}%`;
+      return el('button', { type: 'button', class: mine === i ? 'on' : '', onclick: act(async () => {
+        if (app.needLogin()) return;
+        video.poll = (await api('PUT', `/api/videos/${video.id}/vote`, { choice: i })).poll;
+        paint();
+      }) }, fill, el('span', {}, o.text), percent === null ? null : el('b', {}, `${percent}%`));
+    }));
+  };
+  paint();
+  return box;
 }
 
 const MOOD_ICONS = { fire: '🔥', lol: '😂', wow: '🤯', aww: '🥹' };
@@ -79,7 +126,7 @@ export function tapZone(node, onTap, onDouble) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
-      const burst = el('span', { class: 'burst' }, icon('heart'));
+      const burst = el('span', { class: 'burst' }, icon('spark'));
       node.parentElement.append(burst);
       setTimeout(() => burst.remove(), 800);
       onDouble();
@@ -165,7 +212,7 @@ export function postCard(video, watcher) {
     likes.textContent = `${topMood(video)} ${video.likes} ${video.likes === 1 ? 'like' : 'likes'} · ${video.dislikes} ${video.dislikes === 1 ? 'dislike' : 'dislikes'}`;
     comments.textContent = Number(commentN.textContent) ? `View all ${commentN.textContent} comments` : 'Add a comment…';
   };
-  const likeB = el('button', { class: 'act like', 'aria-label': 'Like' }, icon('heart'));
+  const likeB = el('button', { class: 'act like', 'aria-label': 'Like' }, icon('spark'));
   const dislikeB = el('button', { class: 'act dislike', 'aria-label': 'Dislike' }, icon('dislike'));
   const paint = () => {
     likeB.classList.toggle('active', video.myReaction === 'like');
@@ -196,6 +243,7 @@ export function postCard(video, watcher) {
     watcher.observe(player);
     media = el('div', { class: 'media' }, player);
     moments(player, video, media);
+    media.append(controls(player));
   }
   const caption = el('span', {}, rich(video.caption));
   const follow = video.suggested && !video.following ? el('button', { class: 'link accent', onclick: act(async () => {
@@ -206,18 +254,20 @@ export function postCard(video, watcher) {
   }) }, 'Follow') : null;
   bar = el('div', { class: 'row bar' });
   node = el('article', { class: 'post' },
+    video.why && !video.mine ? el('div', { class: 'why' }, icon('spark'), video.why) : null,
     el('header', { class: 'row' }, el('span', { class: 'ring' }, app.avatar(video.creator, 32)), app.userLink(video.creator, true),
       el('span', { class: 'muted small' }, `· ${ago(video.createdAt)}`), video.ai ? el('span', { class: 'tag' }, 'AI') : null, follow,
       el('span', { class: 'grow' }),
       el('button', { class: 'act', 'aria-label': 'Post options', onclick: act(() => postMenu(video, caption, node)) }, icon('dots'))),
     media,
+    video.poll ? pollBox(video) : null,
     bar,
     el('div', { class: 'under' }, likes,
       video.caption || video.mine ? el('div', { class: 'caption' }, el('strong', {}, video.creator.username), ' ', caption) : null,
       video.kind === 'video' ? el('div', { class: 'muted small' }, `${video.views} views`) : null,
       comments));
   bar.append(likeB, el('button', { class: 'act', 'aria-label': 'Comments', onclick: openComments }, icon('comment')),
-    el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('inbox')), dislikeB,
+    el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('share')), dislikeB,
     el('span', { class: 'grow' }), saveButton(video, 'act'));
   paint();
   return node;
@@ -350,7 +400,7 @@ function send(url, method, body, headers, onProgress) {
 
 export function createPage(kind = 'photo') {
   const state = app.state();
-  const KINDS = { photo: 'Post', video: 'Reel', story: 'Story' };
+  const KINDS = { photo: 'Post', video: 'Video', story: 'Story' };
   if (!KINDS[kind]) kind = 'photo';
   const accept = { photo: 'image/png,image/jpeg,image/gif,image/webp', video: 'video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov', story: 'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime' }[kind];
   const file = el('input', { type: 'file', accept, required: true, multiple: kind === 'photo' });
@@ -360,6 +410,7 @@ export function createPage(kind = 'photo') {
   const opens = el('input', { type: 'datetime-local' });
   const filter = el('select', {}, Object.keys(FILTERS).map((f) => el('option', { value: f }, f)));
   const preview = el('div', { class: 'previews' });
+  const choices = [1, 2, 3, 4].map((n) => el('input', { maxlength: 40, placeholder: `Choice ${n}${n > 2 ? ' (optional)' : ''}`, 'aria-label': `Poll choice ${n}` }));
   const paint = () => {
     preview.replaceChildren(...[...file.files].slice(0, 10).map((f) => {
       const src = URL.createObjectURL(f);
@@ -387,6 +438,7 @@ export function createPage(kind = 'photo') {
       if (total > state.maxUploadMb * 1024 * 1024) throw new Error(`Files can be at most ${state.maxUploadMb} MB`);
       const filename = isImage && first.type !== 'image/gif' ? 'photo.jpg' : first.name;
       const { id } = await api('POST', '/api/uploads', { kind, caption: caption.value, isAi: ai.checked, size: total, filename,
+        poll: choices.some((c) => c.value.trim()) ? choices.map((c) => c.value.trim()).filter(Boolean) : undefined,
         price: price.value.trim() || undefined, opensAt: opens.value ? new Date(opens.value).getTime() : undefined });
       bar.hidden = false; status.textContent = 'Uploading…';
       if (kind === 'photo') {
@@ -413,6 +465,7 @@ export function createPage(kind = 'photo') {
       preview,
       kind !== 'video' && canFilter ? field('Filter (photos)', filter) : null,
       field('Caption', caption),
+      kind === 'story' ? null : el('details', {}, el('summary', {}, 'Add a poll (optional)'), choices.map((c) => el('div', { class: 'field' }, c))),
       kind === 'story' ? null : el('details', {}, el('summary', {}, 'Lock it (optional)'),
         field('Price in dollars to unlock', price), field('Time capsule: keep sealed until', opens)),
       el('label', { class: 'check' }, ai, kind === 'video' ? 'AI video (shows a small label)' : 'Made with AI (shows a small label)'),

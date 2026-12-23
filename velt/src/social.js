@@ -55,6 +55,16 @@ export function lockOf(v, viewer) {
 }
 export const requireUnlocked = (v, viewer) => { if (lockOf(v, viewer)) fail(403, 'This post is locked'); };
 
+/** Poll results stay hidden until you vote (the author always sees them). */
+function pollOf(v, viewer) {
+  const poll = get('SELECT options FROM polls WHERE video_id=?', v.id);
+  if (!poll || lockOf(v, viewer)) return null;
+  const mine = viewer ? get('SELECT choice FROM poll_votes WHERE video_id=? AND user_id=?', v.id, viewer.id)?.choice ?? null : null;
+  const show = mine !== null || viewer?.id === v.user_id;
+  const counts = new Map(all('SELECT p.choice, COUNT(*) n FROM poll_votes p JOIN users u ON u.id=p.user_id AND u.banned_at IS NULL WHERE p.video_id=? GROUP BY p.choice', v.id).map((r) => [r.choice, r.n]));
+  return { mine, options: JSON.parse(poll.options).map((text, i) => ({ text, votes: show ? counts.get(i) || 0 : null })) };
+}
+
 export function videoFor(id, viewer) {
   const v = get('SELECT * FROM videos WHERE id=?', id);
   if (!canSeeVideo(v, viewer)) fail(404, 'Video not found');
@@ -70,7 +80,7 @@ export function videoCard(v, viewer) {
   return {
     id: v.id, kind: v.kind, mime: v.mime, caption: v.caption, ai: !!v.is_ai, createdAt: v.created_at, status: v.status, featured: !!v.featured,
     src: lock ? null : remote || local, fallbackSrc: lock ? null : local,
-    lock, price: v.price_cents, opensAt: v.opens_at,
+    lock, price: v.price_cents, opensAt: v.opens_at, poll: pollOf(v, viewer),
     moods: Object.fromEntries(all(`SELECT r.mood, COUNT(*) n FROM reactions r JOIN users u ON u.id=r.user_id AND u.banned_at IS NULL
       WHERE r.video_id=? AND r.mood IS NOT NULL GROUP BY r.mood`, v.id).map((m) => [m.mood, m.n])), images: parts.map((p) => `${local}?n=${p.position}`), ...videoCounts(v.id),
     creator: publicUser(owner),
