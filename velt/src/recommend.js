@@ -2,7 +2,7 @@
 // computes the profile fresh from stored rows (so un-liking something really removes it), and every
 // person can see, reset or switch off their own profile under Your interests.
 // It does not look inside a video: "the same kind of thing" means hashtags, caption words, creator and format.
-import { get, all, now } from './db.js';
+import { get, all, run, now } from './db.js';
 import { setting } from './settings.js';
 
 const HALF_LIFE = 14 * 86400_000;
@@ -25,10 +25,17 @@ function signals(userId, since) {
   add('SELECT video_id id, created_at t FROM saves WHERE user_id=? AND created_at>?', 4);
   add('SELECT video_id id, created_at t FROM messages WHERE from_id=? AND created_at>? AND video_id IS NOT NULL', 4);
   add('SELECT video_id id, created_at t FROM unlocks WHERE user_id=? AND created_at>?', 5);
-  add('SELECT video_id id, updated_at t, best_ratio r, times FROM watches WHERE user_id=? AND updated_at>?',
-    (r) => (r.r >= 0.9 ? 2 : r.r >= 0.5 ? 1 : r.r < 0.15 ? -1 : 0) + (r.times > 1 && r.r >= 0.5 ? 1 : 0));
+  add('SELECT video_id id, updated_at t, best_ratio r, times, dwell_ms d FROM watches WHERE user_id=? AND updated_at>?',
+    (r) => (r.r >= 0.9 ? 2 : r.r >= 0.5 ? 1 : r.r < 0.15 ? -1 : 0) + (r.times > 1 && r.r >= 0.5 ? 1 : 0) + (r.d >= 20_000 ? 1 : 0));
   add('SELECT video_id id, created_at t FROM hidden_posts WHERE user_id=? AND created_at>?', -4);
   return rows;
+}
+
+/** Recent things count for more: this sitting most of all, then the same time of day. */
+function timing(t) {
+  const session = now() - t < 30 * 60_000 ? 1 + 2 * (setting('feed_weight_now') / 100) : 1;
+  const apart = Math.abs(new Date(t).getHours() - new Date(now()).getHours());
+  return session * (Math.min(apart, 24 - apart) <= 2 ? 1.25 : 1) * 0.5 ** ((now() - t) / HALF_LIFE);
 }
 
 export function profileOf(user) {
@@ -41,12 +48,19 @@ export function profileOf(user) {
     if (!videos.has(id)) videos.set(id, get('SELECT user_id, caption, kind FROM videos WHERE id=?', id) || null);
     const v = videos.get(id);
     if (!v || v.user_id === user.id) continue;
-    const w = weight * 0.5 ** ((now() - t) / HALF_LIFE);
+    const w = weight * timing(t);
     const f = features(v);
     f.tags.forEach((x) => bump(scores.tags, x, w));
     f.words.forEach((x) => bump(scores.words, x, w));
     bump(scores.creator, f.creator, w);
     bump(scores.format, f.format, w);
+  }
+  // Profiles opened, hashtags browsed and words searched.
+  for (const v of all('SELECT kind, key, created_at t FROM interest_visits WHERE user_id=? AND created_at>? ORDER BY created_at DESC LIMIT 500', user.id, since)) {
+    const w = timing(v.t);
+    if (v.kind === 'creator') bump(scores.creator, Number(v.key), 0.5 * w);
+    else if (v.kind === 'tag') bump(scores.tags, v.key, 1.5 * w);
+    else features({ caption: v.key, user_id: 0, kind: '' }).words.forEach((x) => { bump(scores.words, x, w); bump(scores.tags, x, w); });
   }
   for (const f of all('SELECT followee_id id FROM follows WHERE follower_id=?', user.id)) bump(scores.creator, f.id, 3);
   return scores;
@@ -109,6 +123,11 @@ function mixDiscovery(list) {
     out.push(explore ? other.shift() : matched.shift());
   }
   return [...out, ...rest];
+}
+
+/** Remembers a browse or search for someone who has personalisation on. */
+export function noteVisit(user, kind, key) {
+  if (user?.personalize && key) run('INSERT INTO interest_visits(user_id,kind,key,created_at) VALUES(?,?,?,?)', user.id, kind, String(key).slice(0, 80).toLowerCase(), now());
 }
 
 /* ---------- hashtags ---------- */

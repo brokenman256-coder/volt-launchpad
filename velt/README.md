@@ -78,6 +78,23 @@ Ad blockers may hide them for some people.
 **Security** in the menu: change password, two-step login with an authenticator app (turn this on for your admin account),
 backup codes, logged-in devices, and account deletion. Deleted content can still exist in older backups.
 
+## Admin control, chats and legal requests
+
+Admin → Settings has switches for sign-ups, posting, comments, messages and payments. On a user's page: ban, mute for
+some hours, log out everywhere, open chats, and make a records file for a legal order.
+
+Chats open only after a written reason and the admin's own two-step code; the site then makes a one-time pass that stays
+inside the server and expires in 10 minutes. Every opening, chat read and records file goes in the audit log. This guards
+against someone using an admin's open session. It cannot stop whoever controls the computer itself, who can read the
+database file. There is no government account: answer each lawful order with a records file, and have a lawyer check it.
+
+## Screen time
+
+The feed leans toward what someone is into in the current sitting, using watch and on-screen time, likes, saves, shares,
+profile and hashtag visits and searches. Flow plays the next video by itself, and with five or more videos it goes round again instead of running out. Admin → **insights** shows
+time spent and which posts hold attention. Private messages are not read, and nothing outside Velt is tracked.
+If under-18s can sign up, check the law where they live before using behavioural tracking and ads on them.
+
 ## For You
 
 The feed puts posts like the ones you enjoy first. It learns only from activity on this site: what you watch and for how long,

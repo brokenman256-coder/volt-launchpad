@@ -373,3 +373,4 @@ button.share-button{background-image:var(--ring);color:#fff}
 .ad-thumb{width:90px;height:110px;object-fit:cover;border-radius:10px;display:block}
 .maker{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:14px}.maker .tiles button{flex:1}
 .admin input[type=number]{max-width:160px}.admin .field input[type=number]{max-width:none}
+dialog input[type=checkbox]{width:22px;height:22px}

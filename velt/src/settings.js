@@ -16,6 +16,14 @@ export const SETTINGS = {
   feed_weight_creator: [100, 0, 300],
   feed_weight_popular: [100, 0, 300],
   feed_weight_fresh: [100, 0, 300],
+  feed_weight_now: [100, 0, 300], // what the person is into during this sitting
+  flow_autonext: [1, 0, 1],
+  // Master switches. Admins are never affected.
+  signups_open: [1, 0, 1],
+  uploads_enabled: [1, 0, 1],
+  comments_enabled: [1, 0, 1],
+  chat_enabled: [1, 0, 1],
+  payments_enabled: [1, 0, 1], // tips, unlocking posts, withdrawal requests
   ads_enabled: [1, 0, 1],
   ads_every_n_posts: [4, 2, 50],
   // Security bot: going OVER a number bans the account immediately.
@@ -46,6 +54,7 @@ export const SETTINGS = {
   rl_payout: [5, 1, 100000],
   rl_watch: [240, 1, 100000],
   rl_ad: [120, 1, 100000],
+  rl_beat: [10, 1, 100000],
 };
 
 export function setting(name) {

@@ -1,7 +1,7 @@
 import { el, api, act, toast, usd, when, field, table, ask, graphs } from './ui.js';
 
 const main = document.getElementById('main');
-const TABS = ['overview', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
+const TABS = ['overview', 'insights', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
 const show = (title, ...c) => main.replaceChildren(el('h1', {}, title), el('div', {}, c));
 const btn = (label, fn, cls = '') => el('button', { class: cls, onclick: act(fn) }, label);
 const reasonAsk = async (title, extra = []) => ask(title, [...extra, { name: 'reason', label: 'Reason (required, stored in the audit log)', required: true }]);
@@ -34,6 +34,11 @@ const userActions = (u) => el('div', { class: 'row wrap' },
     ? btn('Unban', async () => { const a = await ask(`Unban @${u.username}`, [{ name: 'reason', label: 'Reason (optional)' }]); if (a) { await api('POST', `/api/admin/users/${u.id}/unban`, a); await done('Unbanned'); } })
     : u.role === 'admin' ? null : btn('Ban', async () => { const a = await reasonAsk(`Ban @${u.username}`); if (a) { await api('POST', `/api/admin/users/${u.id}/ban`, a); await done('Banned'); } }, 'danger'),
   u.twoFactor ? btn('Turn off 2-step', async () => { const a = await reasonAsk(`Turn off two-step login for @${u.username}`); if (a) { await api('POST', `/api/admin/users/${u.id}/2fa-off`, a); await done('Turned off'); } }, 'ghost') : null,
+  u.role === 'admin' ? null : btn(u.mutedUntil ? 'Unmute' : 'Mute', async () => {
+    const a = await reasonAsk(u.mutedUntil ? `Unmute @${u.username}` : `Mute @${u.username}`, u.mutedUntil ? [] : [{ name: 'hours', label: 'For how many hours', type: 'number', value: 24, required: true }]);
+    if (a) { await api('POST', `/api/admin/users/${u.id}/mute`, { hours: u.mutedUntil ? 0 : Number(a.hours), reason: a.reason }); await done('Saved'); }
+  }, 'ghost'),
+  btn('Log out', async () => { await api('POST', `/api/admin/users/${u.id}/logout`, {}); await done('Logged out on every device'); }, 'ghost'),
   u.isBot || u.banned ? null : btn(u.role === 'admin' ? 'Remove admin' : 'Make admin', async () => {
     if (!(await ask(`${u.role === 'admin' ? 'Remove admin from' : 'Make'} @${u.username}${u.role === 'admin' ? '' : ' an admin'}?`, []))) return;
     await api('POST', `/api/admin/users/${u.id}/role`, { role: u.role === 'admin' ? 'user' : 'admin' }); await done('Saved');
@@ -87,6 +92,18 @@ const views = {
       editor);
   },
 
+  async insights() {
+    const d = await api('GET', '/api/admin/insights');
+    const mins = (s) => `${Math.round(s / 60)} min`;
+    show('Insights (last 7 days)',
+      el('h3', {}, 'Screen time by day'),
+      table(['Day', 'People', 'Total', 'Average per person'], d.days.map((x) => [x.day, x.people, mins(x.seconds), mins(x.seconds / x.people)])),
+      el('h3', {}, 'Who spends the most time'),
+      table(['User', 'Days active', 'Total', 'Per active day'], d.users.map((u) => [el('a', { href: `#users/${u.id}` }, `@${u.username}`), u.days, mins(u.seconds), mins(u.seconds / u.days)])),
+      el('h3', {}, 'Posts that hold attention'),
+      table(['Post', 'Creator', 'People', 'Time on screen', 'Average watched'], d.posts.map((p) => [el('a', { href: `/#/v/${p.id}` }, p.caption || `#${p.id}`), `@${p.username}`, p.people, mins(p.ms / 1000), `${p.percent}%`])));
+  },
+
   async hashtags() {
     const { tags } = await api('GET', '/api/admin/tags');
     const name = el('input', { required: true, maxlength: 50, placeholder: 'hashtag' });
@@ -132,7 +149,35 @@ const views = {
     const u = d.user;
     const inputs = { username: el('input', { value: u.username }), displayName: el('input', { value: u.displayName }), bio: el('textarea', { rows: 2 }), website: el('input', { value: u.website }), password: el('input', { type: 'password', autocomplete: 'new-password' }) };
     inputs.bio.value = u.bio;
+    // Chats stay locked until the admin gives a reason and a two-step code; records need the order's details.
+    const chats = el('div', {});
+    const unlock = async () => {
+      const a = await ask(`Open @${u.username}'s chats`, [{ name: 'reason', label: 'Why (stored in the audit log)', required: true }, { name: 'code', label: 'Your own 6-digit two-step code', required: true }], 'Open');
+      if (!a) return false;
+      await api('POST', `/api/admin/users/${u.id}/chats/open`, a);
+      return true;
+    };
+    const showChats = async () => {
+      const r = await api('GET', `/api/admin/users/${u.id}/chats`);
+      const thread = el('div', {});
+      chats.replaceChildren(r.chats.length ? el('div', { class: 'row wrap' }, r.chats.map((c) => btn(`@${c.user.username} (${c.messages})`, async () => {
+        const t = await api('GET', `/api/admin/users/${u.id}/chats/${c.user.id}`);
+        thread.replaceChildren(table(['When', 'From', 'Message'], t.messages.map((m) => [when(m.createdAt), m.fromId === u.id ? `@${u.username}` : `@${t.other.username}`,
+          `${m.body}${m.postId ? ` [shared post #${m.postId}]` : ''}${m.removedAt ? ' (removed)' : ''}`])));
+      }, 'ghost'))) : el('p', { class: 'muted' }, 'No chats.'), thread);
+    };
+    const produce = async () => {
+      const a = await ask(`Records for a legal order: @${u.username}`, [{ name: 'authority', label: 'Authority that sent the order', required: true }, { name: 'reference', label: 'Order reference number', required: true },
+        { name: 'reason', label: 'What the order asks for', type: 'textarea', required: true }, { name: 'messages', label: 'Include private messages (open the chats first)', type: 'checkbox' }], 'Make the file');
+      if (!a) return;
+      const data = await api('POST', `/api/admin/users/${u.id}/records`, a);
+      const link = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })), download: `records-${u.username}-${a.reference.replace(/\W+/g, '-')}.json` });
+      link.click(); toast('File downloaded');
+    };
     show(`@${u.username}`, userActions(u),
+      el('div', { class: 'card' }, el('h3', {}, 'Private messages and legal requests'),
+        el('p', { class: 'muted' }, 'Read chats only for a safety report or a legal duty. Each opening and each chat read is logged for good.'),
+        el('div', { class: 'row wrap' }, btn('Open chats', async () => { if (await unlock()) await showChats(); }), btn('Records for a legal order', produce, 'ghost')), chats),
       el('div', { class: 'cards' },
         el('form', { class: 'card', onsubmit: act(async () => {
           const body = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
@@ -261,7 +306,7 @@ const views = {
     const { settings } = await api('GET', '/api/admin/settings');
     const LABELS = {
       site_name: 'Site name', maintenance_mode: 'Maintenance mode (1 = on)', earn_rate_cents_per_1000: 'Earn rate: cents per 1,000 views', min_payout_cents: 'Minimum payout (cents)', payout_fee_cents: 'Payout fee (cents)',
-      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', ads_enabled: 'Ads (1 = on)', feed_weight_topics: 'Feed: pull of liked topics (100 = normal)', feed_weight_creator: 'Feed: pull of liked creators', feed_weight_popular: 'Feed: pull of popular posts', feed_weight_fresh: 'Feed: pull of new posts', ads_every_n_posts: 'Show one ad after every N posts', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
+      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', ads_enabled: 'Ads (1 = on)', feed_weight_topics: 'Feed: pull of liked topics (100 = normal)', feed_weight_creator: 'Feed: pull of liked creators', feed_weight_popular: 'Feed: pull of popular posts', feed_weight_fresh: 'Feed: pull of new posts', feed_weight_now: 'Feed: pull of what they are into right now', flow_autonext: 'Flow: play next video automatically (1 = on)', signups_open: 'Allow new sign-ups (1 = yes)', uploads_enabled: 'Allow posting (1 = yes)', comments_enabled: 'Allow comments (1 = yes)', chat_enabled: 'Allow messages (1 = yes)', payments_enabled: 'Allow tips, unlocks and withdrawal requests (1 = yes)', ads_every_n_posts: 'Show one ad after every N posts', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
       sec_like_max: 'Ban above this many likes per window', sec_dislike_max: 'Ban above this many dislikes per window', sec_follow_max: 'Ban above this many follows per window', sec_ip_multiplier: 'Per-IP limit = account limit ×',
       sec_window_seconds: 'Window (seconds)', sec_new_account_hours: 'Account is “brand new” for (hours)', sec_new_burst_max: 'New account: ban above this many likes+follows per window',
       sec_signup_max_per_ip: 'Ban signups above this many per IP', sec_signup_window_minutes: 'Signup window (minutes)', sec_login_fail_max: 'Failed logins that lock an account', sec_login_fail_ip_max: 'Failed logins that block an IP', sec_login_window_minutes: 'Failed-login window (minutes)',

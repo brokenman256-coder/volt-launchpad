@@ -17,12 +17,23 @@ import './src/routes/reports.js';
 import './src/routes/discover.js';
 import './src/routes/account.js';
 import './src/routes/ads.js';
+import './src/routes/oversight.js';
 import { ensureBot } from './src/routes/admin.js';
 
 const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/maker.js': ['maker.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   ...Object.fromEntries([180, 192, 512].map((n) => [`/art/icon-${n}.png`, [`art/icon-${n}.png`, 'image/png']])),
   ...Object.fromEntries(['logo', 'empty-feed', 'empty-inbox', 'empty-saved', 'hero'].map((n) => [`/art/${n}.svg`, [`art/${n}.svg`, 'image/svg+xml']])) };
+// What the admin can switch off site-wide, and what a muted account cannot do.
+const SWITCHES = [
+  [/^\/api\/register$/, 'signups_open', 'New sign-ups are closed'],
+  [/^\/api\/uploads/, 'uploads_enabled', 'Posting is switched off right now'],
+  [/^\/api\/videos\/\d+\/comments$/, 'comments_enabled', 'Comments are switched off right now'],
+  [/^\/api\/chats\//, 'chat_enabled', 'Messages are switched off right now'],
+  [/^\/api\/(wallet\/(tip|payout)|videos\/\d+\/unlock)$/, 'payments_enabled', 'Payments are switched off right now'],
+];
+const MUTED = /^\/api\/(uploads|chats\/|videos\/\d+\/comments$)/;
+
 const CSP = "default-src 'self'; media-src 'self' blob: https:; connect-src 'self' https:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 function sameOrigin(req) {
@@ -72,6 +83,12 @@ async function handle(req, res) {
   if (r.auth === 'admin' && user?.role !== 'admin') throw new HttpError(403, 'Administrators only');
   if (r.auth === 'user' && !user) throw new HttpError(session ? 403 : 401, session ? 'This account is banned. You can only request a review.' : 'Please log in');
   if (r.auth === 'appeal' && !session) throw new HttpError(401, 'Please log in');
+
+  if (changing && session?.user.role !== 'admin') {
+    const off = SWITCHES.find(([path, name]) => path.test(pathname) && !setting(name));
+    if (off) throw new HttpError(503, off[2]);
+    if (user && user.muted_until > Date.now() && MUTED.test(pathname)) throw new HttpError(403, 'An admin has paused posting, commenting and messages on your account for now');
+  }
 
   const always = ['/api/bootstrap', '/api/login', '/api/logout', '/api/setup', '/api/cases', '/api/review-requests'];
   if (setting('maintenance_mode') && session?.user.role !== 'admin' && !always.includes(pathname)) throw new HttpError(503, `${setting('site_name')} is in maintenance mode`);

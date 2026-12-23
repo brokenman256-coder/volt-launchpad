@@ -70,9 +70,15 @@ async function report(targetType, targetId) {
 /* ---------- video slide ---------- */
 
 function slide(video) {
-  const player = el('video', { src: video.src || '', loop: true, playsinline: true, preload: 'metadata', muted: !soundOn });
+  const player = el('video', { src: video.src || '', loop: !state.autoNext, playsinline: true, preload: 'metadata', muted: !soundOn });
   player.addEventListener('error', () => { if (!player.dataset.fallback && video.src !== video.fallbackSrc) { player.dataset.fallback = 1; player.src = video.fallbackSrc; player.play().catch(() => {}); } });
   const views = el('span', {}, `${video.views} views`);
+  // Auto-next: move on when a video finishes; the last one simply replays.
+  player.addEventListener('ended', () => {
+    const next = player.closest('.slide')?.nextElementSibling;
+    if (next && !document.querySelector('dialog')) next.scrollIntoView({ behavior: 'smooth' });
+    else player.play().catch(() => {});
+  });
   posts.watchViews(player, video, (n) => { views.textContent = `${n} views`; });
   const likeN = el('small', {}, video.likes), dislikeN = el('small', {}, video.dislikes), commentN = el('small', {}, video.comments);
   const likeB = el('button', { class: 'rail like', 'aria-label': 'Like' }, icon('spark'), likeN);
@@ -305,8 +311,10 @@ pages.reels = async () => {
   const load = async () => {
     if (loading) return [];
     loading = true;
-    const { videos } = await api('GET', `/api/feed?seen=${[...seen].slice(-500).join(',')}`);
-    const fresh = videos.filter((v) => !seen.has(v.id));
+    const next = async () => (await api('GET', `/api/feed?seen=${[...seen].slice(-500).join(',')}`)).videos.filter((v) => !seen.has(v.id));
+    let fresh = await next();
+    // Flow keeps going: once everything has been shown, go round again, best matches first (not for a handful of videos).
+    if (!fresh.length && seen.size >= 5) { seen.clear(); fresh = await next(); }
     fresh.forEach((v) => seen.add(v.id));
     loading = false;
     return fresh;
@@ -344,7 +352,8 @@ pages.login = () => authForm('Log in', [['username', 'Username', 'text', 'userna
     await signedIn();
   }, el('p', {}, el('a', { href: '#/register' }, 'Create an account')));
 pages.register = () => authForm('Create your account', ACCOUNT, 'Sign up', async (v) => { await api('POST', '/api/register', v); await signedIn(); },
-  el('p', {}, el('a', { href: '#/login' }, 'I already have an account')));
+  el('div', {}, el('p', {}, el('a', { href: '#/login' }, 'I already have an account')),
+    el('p', { class: 'muted small' }, 'Velt learns from what you watch, search and tap here, and how long you stay, to choose what you see. You can see or switch this off under Your interests. The site admin can open messages for safety or legal reasons.')));
 pages.setup = () => authForm('Set up your admin account', ACCOUNT, 'Create admin', async (v) => { await api('POST', '/api/setup', v); await signedIn(); },
   el('p', { class: 'muted' }, 'This account controls the whole site. Choose a long password; nothing is preset.'));
 
@@ -572,7 +581,7 @@ pages.chat = async (name) => {
     box.scrollTop = box.scrollHeight;
   };
   await load();
-  page(null, el('h1', {}, userLink(other)), box, el('form', { class: 'row', onsubmit: act(async () => {
+  page(null, el('h1', {}, userLink(other)), el('p', { class: 'muted small' }, 'Messages are not end-to-end encrypted. The site admin can open them for safety or legal reasons.'), box, el('form', { class: 'row', onsubmit: act(async () => {
     const value = input.value; input.value = '';
     try { await api('POST', `/api/chats/${other.username}`, { body: value }); } catch (err) { input.value = value; throw err; }
     await load();
@@ -682,6 +691,8 @@ async function draw() {
   }
 }
 
+// Screen time: a small ping while the app is on screen.
+setInterval(() => { if (state.me && !state.appealOnly && !document.hidden) api('POST', '/api/heartbeat', {}).catch(() => {}); }, 30_000);
 posts.setup({ state: () => state, needLogin, avatar, userLink, report, comments, go, page, onLeave: (fn) => cleanup.push(fn), afterStory: () => { if ((location.hash || '#/') === '#/') render(); } });
 addEventListener('hashchange', render);
 // Tapping the tab you are already on reloads it.

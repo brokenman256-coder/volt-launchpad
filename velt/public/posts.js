@@ -9,12 +9,15 @@ export const setup = (context) => { app = context; };
 
 /** Counts a view once the viewer has really watched (2s, or most of a very short clip). */
 export function watchViews(player, video, onCount) {
-  let watched = 0, last = null, counted = false, length = 0, told = 0;
+  let watched = 0, last = null, counted = false, length = 0, told = 0, startedAt = 0, dwell = 0;
+  player.addEventListener('play', () => { startedAt = Date.now(); });
   // How much was watched, sent when playback stops. It only tunes this person's own feed.
   player.addEventListener('pause', () => {
+    if (startedAt) dwell += Date.now() - startedAt;
+    startedAt = 0;
     if (!app.state().me || video.mine || !length || watched < 0.3 || watched - told < 0.3) return;
     told = watched;
-    api('POST', `/api/videos/${video.id}/watch`, { ratio: Math.min(1, watched / length) }).catch(() => {});
+    api('POST', `/api/videos/${video.id}/watch`, { ratio: Math.min(1, watched / length), dwellMs: dwell }).catch(() => {});
   });
   player.addEventListener('timeupdate', () => {
     if (Number.isFinite(player.duration)) length = player.duration;
@@ -60,6 +63,20 @@ export function adSlide(ad) {
     el('p', {}, ad.headline), adLink(ad) || '')));
   countAd(node, ad);
   return node;
+}
+
+/** How long a photo stayed on screen. */
+function watchPhoto(node, video) {
+  let since = 0, total = 0;
+  const watch = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting) { since = Date.now(); return; }
+    if (!since) return;
+    const spent = Date.now() - since;
+    since = 0; total += spent;
+    if (spent > 800 && app.state().me && !video.mine) api('POST', `/api/videos/${video.id}/watch`, { ratio: Math.min(1, total / 8000), dwellMs: total }).catch(() => {});
+    if (!node.isConnected) watch.disconnect();
+  }, { threshold: 0.6 });
+  watch.observe(node);
 }
 
 export async function notInterested(video) {
@@ -271,7 +288,7 @@ export function postCard(video, watcher) {
 
   let media, node;
   if (video.lock) media = el('div', { class: 'media' }, lockPanel(video, (open) => node.replaceWith(postCard({ ...open, suggested: false }, watcher))));
-  else if (video.kind === 'photo') media = carousel(video, like);
+  else if (video.kind === 'photo') { media = carousel(video, like); watchPhoto(media, video); }
   else {
     const player = el('video', { src: video.src, loop: true, playsinline: true, muted: true, preload: 'metadata' });
     player.addEventListener('error', () => { if (!player.dataset.fallback && video.src !== video.fallbackSrc) { player.dataset.fallback = 1; player.src = video.fallbackSrc; } });

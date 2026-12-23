@@ -12,6 +12,7 @@ import { notify } from '../notify.js';
 import { followerCount, blockedEither, listVideos, videoCard, addEvent, isAdmin, follows, canSeeOwner } from '../social.js';
 import { sniffImage } from '../media.js';
 import { checkCode } from '../totp.js';
+import { noteVisit } from '../recommend.js';
 
 const me = (u) => u && ({ ...publicUser(u), bio: u.bio, website: u.website, role: u.role, private: !!u.is_private });
 
@@ -30,7 +31,7 @@ route('GET', '/api/bootstrap', {}, ({ req }) => {
   return {
     needsSetup: !get("SELECT 1 FROM users WHERE role='admin'"),
     siteName: setting('site_name'), maintenance: !!setting('maintenance_mode'),
-    maxUploadMb: setting('max_upload_mb'), maxVideoSeconds: setting('max_video_seconds'),
+    autoNext: !!setting('flow_autonext'), maxUploadMb: setting('max_upload_mb'), maxVideoSeconds: setting('max_video_seconds'),
     minPayoutCents: setting('min_payout_cents'), payoutFeeCents: setting('payout_fee_cents'),
     me: s ? me(s.user) : null, appealOnly: !!s?.appealOnly,
     unreadMessages: unread('SELECT COUNT(*) n FROM messages WHERE to_id=? AND read_at IS NULL AND removed_at IS NULL'),
@@ -167,6 +168,7 @@ route('GET', '/api/users/:name', {}, ({ user, params }) => {
   const blockedByMe = !!(user && get('SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?', user.id, u.id));
   if (!isAdmin(user) && user && !blockedByMe && blockedEither(user.id, u.id)) fail(404, 'User not found');
   const own = user?.id === u.id;
+  if (!own) noteVisit(user, 'creator', u.id);
   const videos = own
     ? all("SELECT * FROM videos WHERE user_id=? AND status IN ('active','hidden') AND kind<>'story' ORDER BY id DESC", u.id).map((v) => videoCard(v, user))
     : listVideos(user, 'AND v.user_id=? ORDER BY v.id DESC', [u.id], 200);
@@ -261,6 +263,7 @@ route('GET', '/api/blocks', { auth: 'user' }, ({ user }) => ({
 route('GET', '/api/search', {}, ({ user, query }) => {
   const q = text(query.get('q') || '', { name: 'Search', max: 60 }).replace(/^@/, '');
   if (!q) return { users: [], videos: [] };
+  noteVisit(user, 'search', q);
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   const users = all(`SELECT * FROM users WHERE banned_at IS NULL AND deleted_at IS NULL AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
     AND NOT (is_bot=1 AND EXISTS(SELECT 1 FROM settings WHERE key='bot_enabled' AND value='0')) LIMIT 30`, like, like)

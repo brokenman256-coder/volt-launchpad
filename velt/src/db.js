@@ -108,7 +108,7 @@ for (const [table, column, type] of [
   ['videos', 'price_cents', 'INTEGER NOT NULL DEFAULT 0'], ['videos', 'opens_at', 'INTEGER'], // locked posts, time capsules
   ['comments', 'at_ms', 'INTEGER'], ['reactions', 'mood', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_pending', 'TEXT'], ['users', 'totp_last', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery', 'TEXT'],
-  ['users', 'deleted_at', 'INTEGER'], ['sessions', 'agent', 'TEXT'],
+  ['users', 'deleted_at', 'INTEGER'], ['users', 'muted_until', 'INTEGER'], ['sessions', 'agent', 'TEXT'],
   ['users', 'personalize', 'INTEGER NOT NULL DEFAULT 1'], ['users', 'interests_reset_at', 'INTEGER NOT NULL DEFAULT 0'],
 ]) if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 db.exec(`
@@ -118,6 +118,9 @@ CREATE TABLE IF NOT EXISTS saves(user_id INTEGER NOT NULL, video_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS comment_likes(user_id INTEGER NOT NULL, comment_id INTEGER NOT NULL, ip TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, comment_id));
 CREATE TABLE IF NOT EXISTS watches(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, best_ratio REAL NOT NULL, times INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
 CREATE TABLE IF NOT EXISTS hidden_posts(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
+CREATE TABLE IF NOT EXISTS interest_visits(user_id INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS interest_visits_user ON interest_visits(user_id, created_at);
+CREATE TABLE IF NOT EXISTS screen_time(user_id INTEGER NOT NULL, day TEXT NOT NULL, seconds INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY(user_id, day));
 CREATE TABLE IF NOT EXISTS tag_rules(tag TEXT PRIMARY KEY, rule TEXT NOT NULL CHECK(rule IN ('blocked','pinned')), created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS announcements(id INTEGER PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE TABLE IF NOT EXISTS ads(id INTEGER PRIMARY KEY, name TEXT NOT NULL, advertiser TEXT NOT NULL, headline TEXT NOT NULL, link TEXT NOT NULL DEFAULT '', file TEXT, mime TEXT,
@@ -129,6 +132,7 @@ CREATE TABLE IF NOT EXISTS poll_votes(video_id INTEGER NOT NULL, user_id INTEGER
 CREATE TABLE IF NOT EXISTS unlocks(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, price_cents INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
 CREATE TABLE IF NOT EXISTS story_views(story_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
 `);
+if (!db.prepare('PRAGMA table_info(watches)').all().some((c) => c.name === 'dwell_ms')) db.exec('ALTER TABLE watches ADD COLUMN dwell_ms INTEGER NOT NULL DEFAULT 0');
 
 export const now = () => Date.now();
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);

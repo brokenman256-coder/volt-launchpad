@@ -620,6 +620,56 @@ async function main() {
   await admin.put('/api/admin/tags/cooking', { rule: null });
   check('only an admin manages tags', (await ben.put('/api/admin/tags/bikes', { rule: 'blocked' })).status === 403);
 
+  section('Attention signals and screen time');
+  const kim = client('10.6.0.1');
+  await reg(kim, 'kim');
+  await kim.get('/api/tags/bikes');
+  const lean = (await kim.get('/api/feed')).data.videos;
+  check('browsing a hashtag pulls that topic up', lean[0].caption.includes('#bikes'), lean.slice(0, 2).map((v) => v.caption));
+  await kim.post('/api/heartbeat', { seconds: 99999 });
+  db.prepare("UPDATE screen_time SET last_at=last_at-30000 WHERE user_id=(SELECT id FROM users WHERE username='kim')").run();
+  await kim.post('/api/heartbeat', { seconds: 99999 });
+  const seconds = () => db.prepare("SELECT seconds s FROM screen_time WHERE user_id=(SELECT id FROM users WHERE username='kim')").get().s;
+  check('screen time follows the server clock, not the page', seconds() >= 29 && seconds() <= 32, seconds());
+  check('insights are admin only', (await kim.get('/api/admin/insights')).status === 403 && (await admin.get('/api/admin/insights')).data.users.some((u) => u.username === 'kim'));
+  await kim.del('/api/interests');
+  check('reset also forgets browsing', (await kim.get('/api/interests')).data.topics.length === 0);
+
+  section('Admin control, chat access and legal records');
+  const ina = client('10.5.0.1'), raj = client('10.5.0.2');
+  await reg(ina, 'ina'); await reg(raj, 'raj');
+  await ina.post('/api/chats/raj', { body: 'meet at five' });
+  const inaId = (await users()).ina.id, rajId = (await users()).raj.id;
+  check('a user cannot reach oversight routes', (await raj.post(`/api/admin/users/${inaId}/chats/open`, {})).status === 403 && (await raj.get(`/api/admin/users/${inaId}/chats`)).status === 403);
+  check('chats are locked by default, even for the admin', (await admin.get(`/api/admin/users/${inaId}/chats`)).status === 423);
+  const why = { reason: 'Safety report follow-up' };
+  check('admin without two-step cannot open them', (await admin.post(`/api/admin/users/${inaId}/chats/open`, { ...why, code: '123456' })).status === 409);
+  const key = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  db.prepare("UPDATE users SET totp_secret=?, totp_last=0 WHERE role='admin'").run(key);
+  check('a wrong code does not open them', (await admin.post(`/api/admin/users/${inaId}/chats/open`, { ...why, code: 'abcdef' })).status === 403);
+  const opened = await admin.post(`/api/admin/users/${inaId}/chats/open`, { ...why, code: codeAt(key, Math.floor(Date.now() / 30000)) });
+  check('reason and code open them, and no pass is sent out', opened.status === 200 && Object.keys(opened.data).join() === 'minutes', opened.data);
+  const read = await admin.get(`/api/admin/users/${inaId}/chats/${rajId}`);
+  check('admin can read the chat', read.data.messages[0]?.body === 'meet at five', read.data);
+  check('the pass covers one account only', (await admin.get(`/api/admin/users/${rajId}/chats`)).status === 423);
+  const legal = { authority: 'Cyber Cell', reference: 'ORD-17', reason: 'Account and message records', messages: true };
+  const dossier = (await admin.post(`/api/admin/users/${inaId}/records`, legal)).data;
+  check('records file holds that account only', dossier.account.username === 'ina' && dossier.messages[0].messages[0].body === 'meet at five' && !JSON.stringify(dossier).includes('pass_hash'), Object.keys(dossier));
+  check('records need the order details', (await admin.post(`/api/admin/users/${inaId}/records`, { reason: 'x' })).status === 400);
+  const logged = (await admin.get('/api/admin/audit')).data.entries.map((e) => e.action);
+  check('opening, reading and records are all logged', ['chats_opened', 'chat_read', 'records_produced'].every((a) => logged.includes(a)));
+  db.prepare("UPDATE users SET totp_secret=NULL WHERE role='admin'").run();
+
+  await admin.post(`/api/admin/users/${inaId}/mute`, { hours: 24, reason: 'cool off' });
+  check('a muted user cannot message but can browse', (await ina.post('/api/chats/raj', { body: 'hi' })).status === 403 && (await ina.get('/api/feed')).status === 200);
+  await admin.post(`/api/admin/users/${inaId}/mute`, { hours: 0, reason: 'done' });
+  check('unmute works', (await ina.post('/api/chats/raj', { body: 'hi' })).status === 200);
+  await admin.put('/api/admin/settings', { chat_enabled: 0, signups_open: 0 });
+  check('switched-off features refuse users', (await ina.post('/api/chats/raj', { body: 'x' })).status === 503 && (await client('10.5.0.9').post('/api/register', { username: 'late', password: 'password-123' })).status === 503);
+  await admin.put('/api/admin/settings', { chat_enabled: 1, signups_open: 1 });
+  await admin.post(`/api/admin/users/${inaId}/logout`, {});
+  check('force logout ends the session', (await ina.get('/api/sessions')).status === 401);
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

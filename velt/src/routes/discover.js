@@ -4,7 +4,7 @@ import { get, all, run, now } from '../db.js';
 import { fail, text, int, publicUser, userById } from '../util.js';
 import { rateLimit } from '../security.js';
 import { listVideos, videoFor, videoCard, canSeeVideo, blockedEither, followerCount, LISTABLE, lockOf, requireUnlocked } from '../social.js';
-import { rank, profileOf, features, tagRules, suggestTags } from '../recommend.js';
+import { rank, profileOf, features, tagRules, suggestTags, noteVisit } from '../recommend.js';
 import { audit } from '../notify.js';
 
 const personalised = (user) => !!user?.personalize;
@@ -85,11 +85,12 @@ route('POST', '/api/videos/:id/watch', { auth: 'user' }, ({ user, params, body }
   const v = videoFor(int(params.id), user);
   if (!user.personalize || v.kind === 'story' || v.user_id === user.id || lockOf(v, user)) return { ok: true };
   const ratio = Number(body.ratio);
+  const dwell = Math.round(Math.min(120_000, Math.max(0, Number(body.dwellMs) || 0)));
   if (!Number.isFinite(ratio) || ratio < 0) fail(400, 'ratio must be a number');
   rateLimit('watch', user.id, 60_000);
-  run(`INSERT INTO watches(user_id,video_id,best_ratio,updated_at) VALUES(?,?,?,?)
-    ON CONFLICT(user_id,video_id) DO UPDATE SET best_ratio=MAX(best_ratio,excluded.best_ratio), times=times+1, updated_at=excluded.updated_at`,
-    user.id, v.id, Math.min(1, ratio), now());
+  run(`INSERT INTO watches(user_id,video_id,best_ratio,updated_at,dwell_ms) VALUES(?,?,?,?,?)
+    ON CONFLICT(user_id,video_id) DO UPDATE SET best_ratio=MAX(best_ratio,excluded.best_ratio), times=times+1, updated_at=excluded.updated_at, dwell_ms=MAX(dwell_ms,excluded.dwell_ms)`,
+    user.id, v.id, Math.min(1, ratio), now(), dwell);
   return { ok: true };
 });
 
@@ -118,6 +119,7 @@ route('PATCH', '/api/interests', { auth: 'user' }, ({ user, body }) => {
 route('DELETE', '/api/interests', { auth: 'user' }, ({ user }) => {
   run('DELETE FROM watches WHERE user_id=?', user.id);
   run('DELETE FROM hidden_posts WHERE user_id=?', user.id);
+  run('DELETE FROM interest_visits WHERE user_id=?', user.id);
   run('UPDATE users SET interests_reset_at=? WHERE id=?', now(), user.id);
   return { ok: true };
 });
@@ -139,6 +141,7 @@ route('GET', '/api/tags/:tag', {}, ({ user, params }) => {
   const tag = text(params.tag, { name: 'Tag', min: 1, max: 60 }).toLowerCase();
   if (!/^[\p{L}\p{N}_]+$/u.test(tag)) fail(400, 'That is not a hashtag');
   const exact = new RegExp(`#${tag}(?![\\p{L}\\p{N}_])`, 'iu');
+  noteVisit(user, 'tag', tag);
   return { tag, posts: listVideos(user, "AND v.caption LIKE ? ESCAPE '\\' ORDER BY v.id DESC", [`%#${tag.replace(/_/g, '\\_')}%`], 200).filter((p) => exact.test(p.caption)) };
 });
 
@@ -204,3 +207,24 @@ route('GET', '/api/stories/:id/viewers', { auth: 'user' }, ({ user, params }) =>
   return { users: all('SELECT u.* FROM story_views s JOIN users u ON u.id=s.user_id AND u.banned_at IS NULL WHERE s.story_id=? ORDER BY s.created_at DESC', v.id).map(publicUser) };
 });
 
+
+/** Time spent in the app. Measured by the server's clock, so a page cannot claim more time than passed. */
+route('POST', '/api/heartbeat', { auth: 'user' }, ({ user }) => {
+  rateLimit('beat', user.id, 60_000);
+  const day = new Date(now()).toISOString().slice(0, 10);
+  const row = get('SELECT last_at FROM screen_time WHERE user_id=? ORDER BY day DESC LIMIT 1', user.id);
+  const gap = row ? Math.round((now() - row.last_at) / 1000) : 0;
+  run('INSERT INTO screen_time(user_id,day,seconds,last_at) VALUES(?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET seconds=seconds+excluded.seconds, last_at=excluded.last_at',
+    user.id, day, gap <= 60 ? gap : 0, now());
+  return { ok: true };
+});
+
+route('GET', '/api/admin/insights', { auth: 'admin' }, () => {
+  const since = new Date(now() - 6 * 86400_000).toISOString().slice(0, 10);
+  return {
+    days: all('SELECT day, COUNT(*) people, SUM(seconds) seconds FROM screen_time WHERE day>=? GROUP BY day ORDER BY day DESC', since),
+    users: all('SELECT u.id, u.username, SUM(s.seconds) seconds, COUNT(*) days FROM screen_time s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL WHERE s.day>=? GROUP BY u.id ORDER BY seconds DESC LIMIT 100', since),
+    posts: all(`SELECT v.id, u.username, v.caption, COUNT(*) people, SUM(w.dwell_ms) ms, ROUND(AVG(w.best_ratio)*100) percent FROM watches w
+      JOIN videos v ON v.id=w.video_id AND v.status='active' JOIN users u ON u.id=v.user_id GROUP BY v.id ORDER BY ms DESC, people DESC LIMIT 30`),
+  };
+});
