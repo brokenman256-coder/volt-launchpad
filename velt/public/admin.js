@@ -1,7 +1,7 @@
 import { el, api, act, toast, usd, when, field, table, ask, graphs } from './ui.js';
 
 const main = document.getElementById('main');
-const TABS = ['overview', 'monitor', 'insights', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
+const TABS = ['overview', 'monitor', 'insights', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'gmail', 'cloudflare', 'audit', 'backups'];
 const show = (title, ...c) => main.replaceChildren(el('h1', {}, title), el('div', {}, c));
 const btn = (label, fn, cls = '') => el('button', { class: cls, onclick: act(fn) }, label);
 const reasonAsk = async (title, extra = []) => ask(title, [...extra, { name: 'reason', label: 'Reason (required, stored in the audit log)', required: true }]);
@@ -336,6 +336,21 @@ const views = {
       await api('PUT', '/api/admin/settings', Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.type === 'number' ? Number(i.value) : i.value])));
       await done('Settings saved');
     }) }, Object.entries(inputs).map(([k, i]) => field(LABELS[k] || `Rate limit: ${k.slice(3)} requests per window`, i)), el('button', {}, 'Save settings')));
+  },
+
+  async gmail() {
+    const c = await api('GET', '/api/admin/mail');
+    const address = el('input', { type: 'email', required: true, value: c.address, autocomplete: 'off' });
+    const secret = el('input', { type: 'password', autocomplete: 'off', placeholder: c.address ? 'saved (leave blank to keep)' : '16 letters' });
+    const link = el('input', { required: true, value: c.address ? c.siteUrl : location.origin });
+    show('Gmail sign-in',
+      el('div', { class: `card ${c.on ? '' : 'warn'}` }, el('strong', {}, c.on ? `On, sending from ${c.address}` : 'Off'),
+        el('p', { class: 'muted' }, 'When on, new accounts need a Gmail, and each login is approved with Yes or No from it. Make an app password in your Google Account (needs 2-Step Verification). Free Gmail sends only a few hundred mails a day.')),
+      el('form', { class: 'card narrow', onsubmit: act(async () => {
+        await api('PUT', '/api/admin/mail', { address: address.value, appPassword: secret.value, siteUrl: link.value });
+        await done('Test mail sent. Gmail sign-in is on.');
+      }) }, field('Gmail that sends the mails', address), field('App password', secret), field('Address people use to open this site', link), el('button', {}, 'Save and send a test mail'),
+        c.address ? btn('Turn off', async () => { await api('PUT', '/api/admin/mail', { remove: true }); await done('Gmail sign-in is off'); }, 'ghost') : null));
   },
 
   async cloudflare() {

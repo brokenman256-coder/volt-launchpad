@@ -13,8 +13,10 @@ import { followerCount, blockedEither, listVideos, videoCard, addEvent, isAdmin,
 import { sniffImage } from '../media.js';
 import { checkCode } from '../totp.js';
 import { noteVisit } from '../recommend.js';
+import { mailOn, gmail } from '../mail.js';
+import { askByEmail, userByEmail } from './email.js';
 
-const me = (u) => u && ({ ...publicUser(u), bio: u.bio, website: u.website, role: u.role, private: !!u.is_private });
+const me = (u) => u && ({ ...publicUser(u), email: u.email, bio: u.bio, website: u.website, role: u.role, private: !!u.is_private });
 
 export async function createUser({ name, displayName, password, ip, role = 'user' }) {
   const handle = username(name);
@@ -31,7 +33,7 @@ route('GET', '/api/bootstrap', {}, ({ req }) => {
   return {
     needsSetup: !get("SELECT 1 FROM users WHERE role='admin'"),
     siteName: setting('site_name'), maintenance: !!setting('maintenance_mode'),
-    autoNext: !!setting('flow_autonext'), maxUploadMb: setting('max_upload_mb'), maxVideoSeconds: setting('max_video_seconds'),
+    mailOn: mailOn(), autoNext: !!setting('flow_autonext'), maxUploadMb: setting('max_upload_mb'), maxVideoSeconds: setting('max_video_seconds'),
     minPayoutCents: setting('min_payout_cents'), payoutFeeCents: setting('payout_fee_cents'),
     me: s ? me(s.user) : null, appealOnly: !!s?.appealOnly,
     unreadMessages: unread('SELECT COUNT(*) n FROM messages WHERE to_id=? AND read_at IS NULL AND removed_at IS NULL'),
@@ -61,6 +63,16 @@ route('POST', '/api/register', {}, async ({ req, res, body }) => {
   rateLimit('register', ip, 600_000);
   if (setting('maintenance_mode')) fail(503, 'Velt is in maintenance mode');
   if (!get("SELECT 1 FROM users WHERE role='admin'")) fail(409, 'Velt has not been set up yet');
+  if (mailOn()) {
+    // No account exists until the owner of the Gmail answers Yes.
+    const name = username(body.username);
+    const display = text(body.displayName || name, { name: 'Display name', min: 1, max: 50 });
+    const email = gmail(body.email);
+    const hash = await hashPassword(body.password);
+    if (userByName(name)) fail(409, 'That username is taken');
+    if (userByEmail(email)) fail(409, 'That Gmail already has an account');
+    return askByEmail(req, { kind: 'signup', email, name, data: { display, hash } });
+  }
   const id = await createUser({ name: body.username, displayName: body.displayName, password: body.password, ip });
   if (checkSignup(id, ip)) fail(403, 'Too many accounts were created from your network. This account is banned; log in to request a review.');
   startSession(req, res, id);
@@ -70,7 +82,8 @@ route('POST', '/api/register', {}, async ({ req, res, body }) => {
 route('POST', '/api/login', {}, async ({ req, res, body }) => {
   const ip = clientIp(req);
   rateLimit('login', ip, 60_000);
-  const user = userByName(String(body.username ?? '').trim());
+  const typed = String(body.username ?? '').trim();
+  const user = typed.includes('@') && typed.includes('.') ? userByEmail(gmail(typed)) : userByName(typed);
   if (loginBlocked(user, ip)) fail(429, 'Too many failed logins. Try again later.');
   if (!(await verifyPassword(body.password, user?.is_bot ? null : user?.pass_hash))) {
     checkFailedLogin(user && !user.banned_at && !user.is_bot ? user : null, ip);
@@ -95,6 +108,8 @@ route('POST', '/api/login', {}, async ({ req, res, body }) => {
     return { ok: true, banned: true };
   }
   run("DELETE FROM actions WHERE type='login_fail' AND user_id=?", fresh.id);
+  // Accounts with an authenticator app already gave their second proof above.
+  if (mailOn() && fresh.email && !fresh.totp_secret) return askByEmail(req, { kind: 'login', email: fresh.email, userId: fresh.id, name: fresh.username });
   const known = get('SELECT 1 FROM sessions WHERE user_id=? AND ip=?', fresh.id, ip);
   if (!known && get('SELECT 1 FROM sessions WHERE user_id=?', fresh.id)) notify(fresh.id, 'security', `New login from ${ip}. Not you? Change your password.`, { link: '#/security' });
   startSession(req, res, fresh.id);

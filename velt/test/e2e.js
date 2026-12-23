@@ -1,6 +1,7 @@
 // Starts a real server on a throwaway data folder and runs the acceptance checks over HTTP.
 // Usage: node test/e2e.js
 import { spawn, execFileSync } from 'node:child_process';
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,9 +27,28 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((ok) => mock.listen(0, '127.0.0.1', ok));
 
+// A stand-in mail server that keeps what Velt sends.
+const mails = [];
+const smtp = net.createServer((sock) => {
+  let data = null, buffer = '', to = '';
+  sock.write('220 test\r\n');
+  sock.on('data', (chunk) => {
+    buffer += chunk;
+    let i;
+    while ((i = buffer.indexOf('\r\n')) >= 0) {
+      const line = buffer.slice(0, i); buffer = buffer.slice(i + 2);
+      if (data !== null) {
+        if (line === '.') { mails.push({ to, body: Buffer.from(data.split('\n\n')[1] || '', 'base64').toString() }); data = null; sock.write('250 ok\r\n'); } else data += `${line}\n`;
+      } else if (line.startsWith('AUTH')) sock.write(Buffer.from(line.split(' ')[2], 'base64').toString().endsWith('abcdabcdabcdabcd') ? '235 ok\r\n' : '535 no\r\n');
+      else if (line === 'DATA') { data = ''; sock.write('354 go\r\n'); }
+      else { if (line.startsWith('RCPT')) to = line.slice(9, -1); sock.write('250 ok\r\n'); }
+    }
+  });
+});
+await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
 const server = spawn(process.execPath, ['server.js'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, VELT_DATA: DATA, PORT: String(PORT), HOST: '127.0.0.1', VELT_TRUST_PROXY: '1', VELT_CF_API_BASE: `http://127.0.0.1:${mock.address().port}` },
+  env: { ...process.env, VELT_DATA: DATA, PORT: String(PORT), HOST: '127.0.0.1', VELT_TRUST_PROXY: '1', VELT_SMTP_TEST_PORT: String(smtp.address().port), VELT_CF_API_BASE: `http://127.0.0.1:${mock.address().port}` },
 });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
@@ -694,6 +714,31 @@ async function main() {
   check('below the earning rules, a view counts but pays nothing', db.prepare('SELECT rate_cents r FROM views WHERE video_id=? ORDER BY id DESC').get(bikeNew).r === 0);
   await admin.put('/api/admin/settings', { earn_min_followers: 0 });
 
+  section('Gmail sign-in with Yes or No');
+  const g_gm = { address: 'velt.owner@gmail.com', appPassword: 'abcd abcd abcd abcd', siteUrl: 'http://velt.test' };
+  check('a wrong app password is not saved', (await admin.put('/api/admin/mail', { ...g_gm, appPassword: 'x'.repeat(16) })).status === 400 && !(await admin.get('/api/admin/mail')).data.on);
+  const g_on = await admin.put('/api/admin/mail', g_gm);
+  check('connects after a test mail, password never returned', g_on.data.on && !JSON.stringify(g_on.data).includes('abcdabcd'), g_on.data);
+  const g_tokenOf = () => /#\/confirm\/([\w-]+)\/yes/.exec(mails.at(-1).body)[1];
+  const gsam = client('10.4.0.1'), g_phone = client('10.4.0.2');
+  check('only Gmail is accepted', (await gsam.post('/api/register', { username: 'gita', password: 'password-123', email: 'gita@yahoo.com' })).status === 400);
+  const g_asked = await gsam.post('/api/register', { username: 'gita', password: 'password-123', email: 'G.ita+x@gmail.com' });
+  check('sign-up waits for Gmail and makes no account yet', g_asked.data.waiting && mails.at(-1).to === 'gita@gmail.com' && !db.prepare("SELECT 1 FROM users WHERE username='gita'").get(), g_asked.data);
+  check('nothing happens before an answer', (await gsam.post('/api/approval/wait', { key: g_asked.data.waiting })).data.status === 'waiting' && (await gsam.get('/api/sessions')).status === 401);
+  await g_phone.post('/api/approval/answer', { token: g_tokenOf(), answer: 'yes' });
+  check('Yes creates the account and signs in the waiting browser only', (await gsam.post('/api/approval/wait', { key: g_asked.data.waiting })).data.status === 'yes' && (await gsam.get('/api/sessions')).status === 200 && (await g_phone.get('/api/sessions')).status === 401);
+  check('same inbox cannot sign up twice', (await client('10.4.0.3').post('/api/register', { username: 'gita2', password: 'password-123', email: 'gita@gmail.com' })).status === 409);
+  const g_thief = client('10.4.0.4');
+  const g_tried = await g_thief.post('/api/login', { username: 'gita@gmail.com', password: 'password-123' });
+  check('a correct password alone does not log in', g_tried.data.waiting && (await g_thief.get('/api/sessions')).status === 401, g_tried.data);
+  const g_no = g_tokenOf();
+  await g_phone.post('/api/approval/answer', { token: g_no, answer: 'no' });
+  check('No keeps them out', (await g_thief.post('/api/approval/wait', { key: g_tried.data.waiting })).data.status === 'no' && (await g_thief.get('/api/sessions')).status === 401);
+  check('an answer cannot be replayed', [409, 410].includes((await g_phone.post('/api/approval/answer', { token: g_no, answer: 'yes' })).status));
+  check('gmail settings are admin only', (await gsam.get('/api/admin/mail')).status === 403);
+  await admin.put('/api/admin/mail', { remove: true });
+  check('turned off, login works as before', (await client('10.4.0.5').post('/api/login', { username: 'gita', password: 'password-123' })).data.ok === true);
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -708,7 +753,7 @@ try {
   console.error('\nTest run crashed:', err, '\n', serverLog.slice(-2000));
 } finally {
   server.kill();
-  mock.close();
+  mock.close(); smtp.close();
   console.log(`\n${passed} passed, ${failed} failed`);
   setTimeout(() => { fs.rmSync(DATA, { recursive: true, force: true }); process.exit(failed ? 1 : 0); }, 300);
 }

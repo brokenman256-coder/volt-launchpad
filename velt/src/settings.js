@@ -62,6 +62,7 @@ export const SETTINGS = {
   rl_watch: [240, 1, 100000],
   rl_ad: [120, 1, 100000],
   rl_beat: [10, 1, 100000],
+  rl_mail: [3, 1, 100000], // approval emails to one address per 10 minutes
 };
 
 export function setting(name) {

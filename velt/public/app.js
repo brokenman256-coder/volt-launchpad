@@ -341,17 +341,53 @@ function authForm(title, fields, submit, send, footer) {
 const ACCOUNT = [['username', 'Username', 'text', 'username'], ['displayName', 'Display name', 'text', 'name'], ['password', 'Password (8+ characters)', 'password', 'new-password']];
 
 const signedIn = async () => { await refresh(); go(state.appealOnly ? '#/cases' : '#/'); };
-pages.login = () => authForm('Log in', [['username', 'Username', 'text', 'username'], ['password', 'Password', 'password', 'current-password']], 'Log in',
+
+/** Waits for the Yes or No from the person's Gmail. */
+function waitForGmail(key, after) {
+  const note = el('p', {}, 'Open your Gmail and tap Yes. This screen continues by itself.');
+  const card = el('div', { class: 'auth' }, el('h1', {}, 'Check your Gmail'), el('div', { class: 'card' }, note,
+    el('p', { class: 'muted small' }, 'No mail? Look in Spam. The link works for 10 minutes.'), el('button', { class: 'ghost', onclick: () => { card.remove(); render(); } }, 'Cancel')));
+  page(null, card);
+  const check = async () => {
+    if (!card.isConnected) return;
+    try {
+      const { status } = await api('POST', '/api/approval/wait', { key });
+      if (status === 'waiting') return setTimeout(check, 2000);
+      if (status === 'yes') return after();
+      note.textContent = 'The answer was No. Nothing was changed.';
+    } catch (err) { note.textContent = err.message; }
+  };
+  setTimeout(check, 2000);
+}
+
+pages.confirm = async (token, chosen) => {
+  const box = el('div', { class: 'auth' }, el('h1', {}, 'Is this you?'));
+  page(null, box);
+  const info = await api('POST', '/api/approval/info', { token });
+  if (info.answered) return box.append(el('p', {}, 'This was already answered. You can close this page.'));
+  const answer = (value) => act(async () => {
+    const r = await api('POST', '/api/approval/answer', { token, answer: value });
+    box.replaceChildren(el('h1', {}, r.yes ? 'Done' : 'Refused'), el('p', {}, r.yes ? 'Go back to the screen where you started.' : 'Nobody was let in. If you did not try this, change your password.'));
+  });
+  box.append(el('div', { class: 'card' }, el('p', {}, `Someone is trying to ${info.what} (@${info.username}).`), el('p', { class: 'muted small' }, `${info.device} · ${info.ip}`),
+    el('div', { class: 'row' }, el('button', { class: chosen === 'no' ? 'ghost' : '', onclick: answer('yes') }, 'Yes, it is me'), el('button', { class: chosen === 'no' ? '' : 'ghost', onclick: answer('no') }, 'No'))));
+};
+pages.login = () => authForm('Log in', [['username', state.mailOn ? 'Gmail or username' : 'Username', 'text', 'username'], ['password', 'Password', 'password', 'current-password']], 'Log in',
   async (v) => {
-    const r = await api('POST', '/api/login', v);
+    let r = await api('POST', '/api/login', v);
     if (r.needsCode) {
       const c = await ask('Two-step login', [{ name: 'code', label: '6-digit code from your app (or a backup code)', required: true }], 'Log in');
       if (!c) return;
-      await api('POST', '/api/login', { ...v, code: c.code });
+      r = await api('POST', '/api/login', { ...v, code: c.code });
     }
+    if (r.waiting) return waitForGmail(r.waiting, signedIn);
     await signedIn();
   }, el('p', {}, el('a', { href: '#/register' }, 'Create an account')));
-pages.register = () => authForm('Create your account', ACCOUNT, 'Sign up', async (v) => { await api('POST', '/api/register', v); await signedIn(); },
+pages.register = () => authForm('Create your account', state.mailOn ? [['email', 'Gmail address', 'email', 'email'], ...ACCOUNT] : ACCOUNT, 'Sign up', async (v) => {
+  const r = await api('POST', '/api/register', v);
+  if (r.waiting) return waitForGmail(r.waiting, signedIn);
+  await signedIn();
+},
   el('div', {}, el('p', {}, el('a', { href: '#/login' }, 'I already have an account')),
     el('p', { class: 'muted small' }, 'Velt learns from what you watch, search and tap here, and how long you stay, to choose what you see. You can see or switch this off under Your interests. The site admin can open messages for safety or legal reasons.')));
 pages.setup = () => authForm('Set up your admin account', ACCOUNT, 'Create admin', async (v) => { await api('POST', '/api/setup', v); await signedIn(); },
@@ -520,7 +556,13 @@ pages.security = async () => {
     const v = await ask('Turn off two-step login', password, 'Turn off');
     if (v) { await api('POST', '/api/2fa/disable', v); render(); }
   });
+  const addGmail = act(async () => {
+    const v = await ask('Add your Gmail', [{ name: 'email', label: 'Gmail address', type: 'email', required: true }, ...password], 'Send the question');
+    if (v) { const sent = await api('POST', '/api/email', v); waitForGmail(sent.waiting, async () => { await refresh(); toast('Gmail added'); await render(); }); }
+  });
   page('Security',
+    !state.mailOn ? null : el('div', { class: 'card narrow' }, el('h2', {}, 'Gmail sign-in'),
+      state.me.email ? el('p', {}, `On for ${state.me.email}. Each login asks Yes or No there.`) : [el('p', { class: 'muted' }, 'Add your Gmail so each login has to be approved from it.'), el('button', { onclick: addGmail }, 'Add Gmail')]),
     el('form', { class: 'card narrow', onsubmit: act(async () => {
       await api('POST', '/api/password', { current: current.value, next: next.value });
       current.value = next.value = '';

@@ -78,6 +78,14 @@ Ad blockers may hide them for some people.
 **Security** in the menu: change password, two-step login with an authenticator app (turn this on for your admin account),
 backup codes, logged-in devices, and account deletion. Deleted content can still exist in older backups.
 
+## Gmail sign-in (Yes or No, no codes)
+
+Admin → gmail: enter a Gmail address, an app password (Google Account → Security → App passwords, needs 2-Step
+Verification) and the address people use to open the site, then save. It turns on only if the test mail goes out.
+New accounts then need a Gmail and exist only after Yes is tapped; each login asks Yes or No by mail. Older accounts add
+their Gmail under Security. Accounts using an authenticator app keep using it. If Gmail stops working and you are locked
+out, start Velt once with the environment variable `VELT_NO_MAIL=1`. Gmail limits how much a free account can send.
+
 ## Monitor, plugins and earning rules
 
 Every 10 minutes (adjustable) Velt checks its database, money totals, media files, audit log and program files, repairs

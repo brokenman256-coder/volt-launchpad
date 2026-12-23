@@ -108,9 +108,12 @@ for (const [table, column, type] of [
   ['videos', 'price_cents', 'INTEGER NOT NULL DEFAULT 0'], ['videos', 'opens_at', 'INTEGER'], // locked posts, time capsules
   ['comments', 'at_ms', 'INTEGER'], ['reactions', 'mood', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_pending', 'TEXT'], ['users', 'totp_last', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery', 'TEXT'],
-  ['users', 'deleted_at', 'INTEGER'], ['users', 'muted_until', 'INTEGER'], ['sessions', 'agent', 'TEXT'],
+  ['users', 'deleted_at', 'INTEGER'], ['users', 'muted_until', 'INTEGER'], ['users', 'email', 'TEXT'], ['sessions', 'agent', 'TEXT'],
   ['users', 'personalize', 'INTEGER NOT NULL DEFAULT 1'], ['users', 'interests_reset_at', 'INTEGER NOT NULL DEFAULT 0'],
 ]) if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL;
+CREATE TABLE IF NOT EXISTS email_requests(id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL, poll_hash TEXT NOT NULL, kind TEXT NOT NULL, user_id INTEGER, data TEXT NOT NULL,
+  ip TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', expires_at INTEGER NOT NULL);`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS post_media(video_id INTEGER NOT NULL, position INTEGER NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(video_id, position));
 CREATE TABLE IF NOT EXISTS follow_requests(follower_id INTEGER NOT NULL, followee_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(follower_id, followee_id));

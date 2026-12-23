@@ -97,7 +97,7 @@ route('POST', '/api/account/delete', U, async ({ req, res, user, body }) => {
     run('UPDATE comments SET deleted_at=?, deleted_by=? WHERE user_id=? AND deleted_at IS NULL', now(), id, id);
     run('UPDATE messages SET removed_at=?, body=? WHERE from_id=? AND removed_at IS NULL', now(), '', id);
     for (const sql of ['DELETE FROM reactions WHERE user_id=?', 'DELETE FROM saves WHERE user_id=?', 'DELETE FROM comment_likes WHERE user_id=?',
-      'DELETE FROM watches WHERE user_id=?', 'DELETE FROM interest_visits WHERE user_id=?', 'DELETE FROM screen_time WHERE user_id=?', 'DELETE FROM flags WHERE user_id=?', 'DELETE FROM hidden_posts WHERE user_id=?', 'DELETE FROM poll_votes WHERE user_id=?', 'DELETE FROM notifications WHERE user_id=?', 'DELETE FROM sessions WHERE user_id=?']) run(sql, id);
+      'DELETE FROM watches WHERE user_id=?', 'DELETE FROM interest_visits WHERE user_id=?', 'DELETE FROM screen_time WHERE user_id=?', 'DELETE FROM flags WHERE user_id=?', 'DELETE FROM email_requests WHERE user_id=?', 'UPDATE users SET email=NULL WHERE id=?', 'DELETE FROM hidden_posts WHERE user_id=?', 'DELETE FROM poll_votes WHERE user_id=?', 'DELETE FROM notifications WHERE user_id=?', 'DELETE FROM sessions WHERE user_id=?']) run(sql, id);
     run('DELETE FROM follows WHERE follower_id=? OR followee_id=?', id, id);
     run('DELETE FROM follow_requests WHERE follower_id=? OR followee_id=?', id, id);
     if (user.avatar) fs.rmSync(path.join(AVATAR_DIR, user.avatar), { force: true });

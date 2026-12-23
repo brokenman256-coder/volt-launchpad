@@ -88,7 +88,7 @@ route('POST', '/api/admin/users/:id/records', A, ({ req, user, params, body }) =
   const rows = (sql) => all(sql, u.id);
   const records = {
     order: { authority, reference, reason, producedBy: user.username, producedAt: new Date(now()).toISOString() },
-    account: { id: u.id, username: u.username, displayName: u.display_name, bio: u.bio, website: u.website, createdAt: u.created_at, signupIp: u.signup_ip, banned: !!u.banned_at, ...balances(u.id) },
+    account: { id: u.id, username: u.username, email: u.email, displayName: u.display_name, bio: u.bio, website: u.website, createdAt: u.created_at, signupIp: u.signup_ip, banned: !!u.banned_at, ...balances(u.id) },
     logins: rows('SELECT ip, agent, created_at FROM sessions WHERE user_id=?'),
     activity: rows('SELECT type, ip, target_id, created_at FROM actions WHERE user_id=?'),
     posts: rows('SELECT id, kind, caption, status, file, created_at FROM videos WHERE user_id=?'),

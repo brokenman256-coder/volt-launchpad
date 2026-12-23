@@ -17,7 +17,7 @@ import { updateProfile, saveAvatar } from './accounts.js';
 const A = { auth: 'admin' };
 const like = (q) => `%${String(q || '').slice(0, 60).replace(/[\\%_]/g, '\\$&')}%`;
 const n = (sql) => get(sql).n;
-const adminUser = (u) => ({ ...publicUser(u), role: u.role, banned: !!u.banned_at, createdAt: u.created_at, signupIp: u.signup_ip, followers: followerCount(u.id), twoFactor: !!u.totp_secret, mutedUntil: u.muted_until > Date.now() ? u.muted_until : null, ...balances(u.id) });
+const adminUser = (u) => ({ ...publicUser(u), role: u.role, banned: !!u.banned_at, createdAt: u.created_at, signupIp: u.signup_ip, followers: followerCount(u.id), twoFactor: !!u.totp_secret, email: u.email, mutedUntil: u.muted_until > Date.now() ? u.muted_until : null, ...balances(u.id) });
 const targetUser = (params) => userById(int(params.id)) || fail(404, 'User not found');
 
 route('GET', '/api/admin/overview', A, ({ req }) => ({

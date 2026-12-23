@@ -18,6 +18,7 @@ import './src/routes/discover.js';
 import './src/routes/account.js';
 import './src/routes/ads.js';
 import './src/routes/oversight.js';
+import './src/routes/email.js';
 import { startMonitor, recordError } from './src/monitor.js';
 import { ensureBot } from './src/routes/admin.js';
 
