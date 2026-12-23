@@ -60,6 +60,24 @@ Press **Create**, pick or take a photo or video, and share: Velt works out which
 "open it later" are switches on the same screen. On a phone, "Add to Home screen" from the browser menu gives Velt its own
 icon; full-screen app mode on Android needs the site to be on HTTPS.
 
+## Maker, hashtags and feed control
+
+**Create → Make one for me** turns typed words into a designed picture or a 6-second animated video, in the browser
+(templates, not AI; keep the screen open while a video records). Captions get hashtag suggestions. Admin → **hashtags** pins
+or blocks tags, and Admin → Settings has four dials for what pulls posts up the For You feed.
+
+## Ads
+
+Admin → **ads**: upload a picture or video with a headline and link, choose Home, Flow or both, set start, end and a view
+limit, pause or delete, and see views, clicks, click rate and why people hid it. Ads are marked "Sponsored". These are ads
+you sell yourself; Velt does not connect to Google AdSense or other networks, and it does not bill advertisers.
+Ad blockers may hide them for some people.
+
+## Account safety
+
+**Security** in the menu: change password, two-step login with an authenticator app (turn this on for your admin account),
+backup codes, logged-in devices, and account deletion. Deleted content can still exist in older backups.
+
 ## For You
 
 The feed puts posts like the ones you enjoy first. It learns only from activity on this site: what you watch and for how long,

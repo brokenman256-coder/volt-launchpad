@@ -1,7 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
-import { PORT, HOST, PUBLIC_DIR, DATA } from './src/config.js';
+import { PORT, HOST, PUBLIC_DIR, DATA, TRUST_PROXY } from './src/config.js';
 import { match, readJson, sendJson, sendFile } from './src/http.js';
 import { readSession } from './src/auth.js';
 import { HttpError } from './src/util.js';
@@ -15,9 +15,11 @@ import './src/routes/money.js';
 import './src/routes/messaging.js';
 import './src/routes/reports.js';
 import './src/routes/discover.js';
+import './src/routes/account.js';
+import './src/routes/ads.js';
 import { ensureBot } from './src/routes/admin.js';
 
-const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
+const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/maker.js': ['maker.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   ...Object.fromEntries([180, 192, 512].map((n) => [`/art/icon-${n}.png`, [`art/icon-${n}.png`, 'image/png']])),
   ...Object.fromEntries(['logo', 'empty-feed', 'empty-inbox', 'empty-saved', 'hero'].map((n) => [`/art/${n}.svg`, [`art/${n}.svg`, 'image/svg+xml']])) };
@@ -36,6 +38,11 @@ async function handle(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if (req.socket.encrypted || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   const method = req.method === 'HEAD' ? 'GET' : req.method;
 
   if (method === 'GET' && STATIC[pathname]) {

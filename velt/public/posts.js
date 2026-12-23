@@ -1,5 +1,6 @@
 // Home posts, photo carousels, stories, sharing and the create screen.
 import { el, api, toast, act, field, ask, icon, rich, ago } from './ui.js';
+import { STYLE_NAMES, canAnimate, makePicture, makeVideo } from './maker.js';
 
 let app; // shared helpers from app.js
 export const setup = (context) => { app = context; };
@@ -23,6 +24,42 @@ export function watchViews(player, video, onCount) {
     counted = true;
     api('POST', `/api/videos/${video.id}/view`, {}).then((r) => onCount(r.views)).catch(() => {});
   });
+}
+
+/** A view counts when at least half the ad has been on screen for a second. */
+function countAd(node, ad) {
+  let timer = null;
+  const watch = new IntersectionObserver((entries) => {
+    clearTimeout(timer);
+    if (entries[0].isIntersecting) timer = setTimeout(() => { watch.disconnect(); api('POST', `/api/ads/${ad.id}/view`, {}).catch(() => {}); }, 1000);
+  }, { threshold: 0.5 });
+  watch.observe(node);
+}
+const adMedia = (ad) => (ad.mime.startsWith('video/') ? el('video', { src: ad.src, muted: true, loop: true, playsinline: true, autoplay: true }) : el('img', { src: ad.src, alt: ad.headline }));
+const adLink = (ad) => (ad.link ? el('a', { class: 'button', href: ad.link, target: '_blank', rel: 'noopener noreferrer nofollow sponsored', onclick: () => api('POST', `/api/ads/${ad.id}/click`, {}).catch(() => {}) }, 'Learn more') : null);
+const hideAd = (ad, node) => el('button', { class: 'link', onclick: act(async () => {
+  if (app.needLogin()) return;
+  const v = await ask('Hide this ad', [{ name: 'reason', label: 'Why?', options: ['Not interested', 'Seen too often', 'Offensive', 'Looks like a scam'] }], 'Hide');
+  if (!v) return;
+  await api('POST', `/api/ads/${ad.id}/hide`, v);
+  node.remove(); toast('You will not see this ad again');
+}) }, 'Hide ad');
+
+export function adCard(ad) {
+  const node = el('article', { class: 'post sponsored' });
+  node.append(el('header', { class: 'row' }, el('strong', {}, ad.advertiser), el('span', { class: 'tag' }, 'Sponsored'), el('span', { class: 'grow' }), hideAd(ad, node)),
+    el('div', { class: 'media' }, adMedia(ad)), el('div', { class: 'row ad-foot' }, el('span', { class: 'grow' }, ad.headline), adLink(ad) || ''));
+  countAd(node, ad);
+  return node;
+}
+
+export function adSlide(ad) {
+  const node = el('article', { class: 'slide sponsored' });
+  node.append(el('div', { class: 'frame' }, adMedia(ad), el('div', { class: 'meta' },
+    el('div', { class: 'row' }, el('strong', {}, ad.advertiser), el('span', { class: 'tag' }, 'Sponsored'), hideAd(ad, node)),
+    el('p', {}, ad.headline), adLink(ad) || '')));
+  countAd(node, ad);
+  return node;
 }
 
 export async function notInterested(video) {
@@ -458,11 +495,32 @@ export function createPage(start) {
   const tile = (emoji, title, hint, target, main) => el('button', { type: 'button', class: `tile ${main ? 'main' : ''}`, onclick: () => target.click() },
     el('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), el('strong', {}, title), el('small', {}, hint));
 
+  const words = el('textarea', { rows: 2, maxlength: 140, placeholder: 'Type your words. Example: Monday motivation', 'aria-label': 'Words for your design' });
+  const style = el('select', { 'aria-label': 'Color style' }, STYLE_NAMES.map((n) => el('option', { value: n }, n)));
+  const making = el('progress', { max: 1, value: 0, hidden: true });
+  let drawing = false;
+  const make = (video) => act(async () => {
+    const value = words.value.trim();
+    if (!value) return say('Type a few words first.');
+    if (drawing) return;
+    drawing = true; say('');
+    try {
+      making.hidden = !video;
+      const file = video ? await makeVideo(value, style.value, (p) => { making.value = p; }) : await makePicture(value, style.value);
+      if (!root.isConnected) return;
+      await add([file]);
+      if (files.length) { caption.value = value; count(); suggest(); }
+    } finally { drawing = false; making.hidden = true; }
+  });
+  const maker = el('div', { class: 'maker' }, el('strong', {}, '✨ Make one for me'), el('small', { class: 'muted' }, 'No photo? Velt designs it from your words.'), words, style, making,
+    el('div', { class: 'tiles' }, el('button', { type: 'button', onclick: make(false) }, 'Make a picture'), canAnimate() ? el('button', { type: 'button', class: 'ghost', onclick: make(true) }, 'Make a video') : null));
+
   const pickStep = el('div', { class: 'drop' },
     el('img', { src: '/art/empty-feed.svg', alt: '', width: 200 }),
     el('h2', {}, 'What do you want to share?'),
     tile('🖼️', 'Choose from your phone', 'Photos or a video', gallery, true),
     el('div', { class: 'tiles' }, tile('📷', 'Take a photo', 'Open camera', photoCamera), tile('🎥', 'Record video', 'Open camera', videoCamera)),
+    maker,
     el('p', { class: 'muted small' }, `On a computer you can also drag files here. Videos: up to ${state.maxVideoSeconds} seconds and ${state.maxUploadMb} MB.`));
 
   const stage = el('div', { class: 'stage-preview' });
@@ -474,10 +532,14 @@ export function createPage(start) {
   const count = () => { counter.textContent = `${caption.value.length}/${caption.maxLength}`; };
   caption.addEventListener('input', count);
   const tags = el('div', { class: 'chips' });
-  api('GET', '/api/trends').then(({ tags: list }) => tags.replaceChildren(...list.slice(0, 6).map((t) => el('button', { type: 'button', class: 'chip', onclick: () => {
-    caption.value = `${caption.value.trimEnd()} #${t.tag} `.trimStart().slice(0, caption.maxLength);
-    count(); caption.focus();
-  } }, `#${t.tag}`)))).catch(() => {});
+  // Hashtag ideas follow what is being typed.
+  let typing = null;
+  const suggest = () => api('GET', `/api/tag-suggestions?text=${encodeURIComponent(caption.value)}`).then(({ tags: list }) => tags.replaceChildren(...list.map((t) => el('button', { type: 'button', class: 'chip', onclick: () => {
+    caption.value = `${caption.value.trimEnd()} #${t} `.trimStart().slice(0, caption.maxLength);
+    count(); suggest(); caption.focus();
+  } }, `+ #${t}`)))).catch(() => {});
+  caption.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(suggest, 500); });
+  suggest();
 
   const choices = [1, 2, 3, 4].map((n) => el('input', { maxlength: 40, placeholder: n > 2 ? `Choice ${n} (you can skip this)` : `Choice ${n}`, 'aria-label': `Poll choice ${n}` }));
   const price = el('input', { inputmode: 'decimal', placeholder: 'Example: 2.50' });

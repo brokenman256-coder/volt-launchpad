@@ -363,3 +363,13 @@ input.switch:checked{background:#12b8a6}input.switch:checked::before{transform:t
 }
 .field>span.row{display:flex}
 button.share-button{background-image:var(--ring);color:#fff}
+
+.sponsored header{padding:10px 14px}.sponsored .media{aspect-ratio:4/5;max-height:70dvh}.sponsored .media img,.sponsored .media video{width:100%;height:100%;object-fit:cover}
+.ad-foot{padding:12px 14px}
+.slide.sponsored .frame img{width:100%;height:100%;object-fit:contain}.slide.sponsored .meta button.link{color:#fff;pointer-events:auto}.slide.sponsored .meta .button{pointer-events:auto}
+@media(min-width:900px){.slide.sponsored .frame{width:auto;height:100%}.slide.sponsored .frame img{object-fit:cover}}
+.notice{background:var(--surface);border:1px solid var(--accent);border-radius:18px;padding:12px 14px;margin:8px 10px}
+.badges{justify-content:center;margin:4px 0 12px}
+.ad-thumb{width:90px;height:110px;object-fit:cover;border-radius:10px;display:block}
+.maker{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:14px}.maker .tiles button{flex:1}
+.admin input[type=number]{max-width:160px}.admin .field input[type=number]{max-width:none}

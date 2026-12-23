@@ -45,10 +45,12 @@ export function startSession(req, res, userId, appealOnly = false) {
   endSession(req, res);
   const value = crypto.randomBytes(32).toString('base64url');
   const life = appealOnly ? DAY : 30 * DAY;
-  run('INSERT INTO sessions(token_hash,user_id,appeal_only,created_at,expires_at,ip) VALUES(?,?,?,?,?,?)',
-    sha(value), userId, appealOnly ? 1 : 0, now(), now() + life, clientIp(req));
+  run('INSERT INTO sessions(token_hash,user_id,appeal_only,created_at,expires_at,ip,agent) VALUES(?,?,?,?,?,?,?)',
+    sha(value), userId, appealOnly ? 1 : 0, now(), now() + life, clientIp(req), String(req.headers['user-agent'] || '').slice(0, 200));
   cookie(req, res, value, life / 1000);
 }
+
+export const sessionHash = (req) => { const t = token(req); return t ? sha(t) : ''; };
 
 export function endSession(req, res) {
   const t = token(req);

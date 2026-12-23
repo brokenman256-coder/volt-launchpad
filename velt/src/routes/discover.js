@@ -4,7 +4,8 @@ import { get, all, run, now } from '../db.js';
 import { fail, text, int, publicUser, userById } from '../util.js';
 import { rateLimit } from '../security.js';
 import { listVideos, videoFor, videoCard, canSeeVideo, blockedEither, followerCount, LISTABLE, lockOf, requireUnlocked } from '../social.js';
-import { rank, profileOf, features } from '../recommend.js';
+import { rank, profileOf, features, tagRules, suggestTags } from '../recommend.js';
+import { audit } from '../notify.js';
 
 const personalised = (user) => !!user?.personalize;
 /** Ids the page already shows, so a re-ranked next page never repeats them. */
@@ -51,7 +52,31 @@ route('GET', '/api/explore', {}, ({ user }) => {
 route('GET', '/api/trends', {}, ({ user }) => {
   const counts = new Map();
   for (const v of candidates(user, 'AND v.created_at>?', [now() - 7 * 86400_000])) for (const t of features(v).tags) counts.set(t, (counts.get(t) || 0) + 1);
-  return { tags: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([tag, posts]) => ({ tag, posts })) };
+  const rules = tagRules();
+  for (const [tag, rule] of rules) if (rule === 'pinned' && !counts.has(tag)) counts.set(tag, 0);
+  const pin = (t) => (rules.get(t) === 'pinned' ? 1 : 0);
+  return { tags: [...counts].filter(([t]) => rules.get(t) !== 'blocked').sort((a, b) => pin(b[0]) - pin(a[0]) || b[1] - a[1]).slice(0, 10).map(([tag, posts]) => ({ tag, posts })) };
+});
+
+route('GET', '/api/tag-suggestions', { auth: 'user' }, ({ user, query }) => ({
+  tags: suggestTags(String(query.get('text') || '').slice(0, 500), candidates(user)),
+}));
+
+route('GET', '/api/admin/tags', { auth: 'admin' }, () => {
+  const counts = new Map();
+  for (const v of all("SELECT caption, user_id, kind FROM videos WHERE status='active'")) for (const t of features(v).tags) counts.set(t, (counts.get(t) || 0) + 1);
+  const rules = tagRules();
+  for (const t of rules.keys()) if (!counts.has(t)) counts.set(t, 0);
+  return { tags: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 300).map(([tag, posts]) => ({ tag, posts, rule: rules.get(tag) || null })) };
+});
+route('PUT', '/api/admin/tags/:tag', { auth: 'admin' }, ({ user, params, body }) => {
+  const tag = params.tag.toLowerCase().replace(/^#/, '');
+  if (!/^[\p{L}\p{N}_]{1,50}$/u.test(tag)) fail(400, 'A tag can use letters, numbers and underscore');
+  if (body.rule === null) run('DELETE FROM tag_rules WHERE tag=?', tag);
+  else if (['blocked', 'pinned'].includes(body.rule)) run('INSERT INTO tag_rules(tag,rule,created_at) VALUES(?,?,?) ON CONFLICT(tag) DO UPDATE SET rule=excluded.rule', tag, body.rule, now());
+  else fail(400, 'Unknown rule');
+  audit({ adminId: user.id, action: 'hashtag_rule', targetType: tag, newValue: body.rule || 'none' });
+  return { ok: true };
 });
 
 /* ---------- what the ranking learns from, and the controls over it ---------- */
@@ -110,6 +135,7 @@ route('PUT', '/api/videos/:id/vote', { auth: 'user' }, ({ user, params, body }) 
 });
 
 route('GET', '/api/tags/:tag', {}, ({ user, params }) => {
+  if (tagRules().get(params.tag.toLowerCase()) === 'blocked') return { tag: params.tag.toLowerCase(), posts: [] };
   const tag = text(params.tag, { name: 'Tag', min: 1, max: 60 }).toLowerCase();
   if (!/^[\p{L}\p{N}_]+$/u.test(tag)) fail(400, 'That is not a hashtag');
   const exact = new RegExp(`#${tag}(?![\\p{L}\\p{N}_])`, 'iu');
@@ -117,7 +143,7 @@ route('GET', '/api/tags/:tag', {}, ({ user, params }) => {
 });
 
 route('GET', '/api/suggestions', { auth: 'user' }, ({ user }) => {
-  const rows = all(`SELECT * FROM users u WHERE u.id<>? AND u.banned_at IS NULL AND u.is_bot=0
+  const rows = all(`SELECT * FROM users u WHERE u.id<>? AND u.banned_at IS NULL AND u.deleted_at IS NULL AND u.is_bot=0
     AND NOT EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.followee_id=u.id)
     AND NOT EXISTS(SELECT 1 FROM follow_requests r WHERE r.follower_id=? AND r.followee_id=u.id)
     ORDER BY (SELECT COUNT(*) FROM follows f WHERE f.followee_id=u.id) DESC, u.id DESC LIMIT 20`, user.id, user.id, user.id);

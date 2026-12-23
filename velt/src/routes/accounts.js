@@ -11,6 +11,7 @@ import { setting } from '../settings.js';
 import { notify } from '../notify.js';
 import { followerCount, blockedEither, listVideos, videoCard, addEvent, isAdmin, follows, canSeeOwner } from '../social.js';
 import { sniffImage } from '../media.js';
+import { checkCode } from '../totp.js';
 
 const me = (u) => u && ({ ...publicUser(u), bio: u.bio, website: u.website, role: u.role, private: !!u.is_private });
 
@@ -75,11 +76,26 @@ route('POST', '/api/login', {}, async ({ req, res, body }) => {
     fail(401, 'Wrong username or password');
   }
   const fresh = get('SELECT * FROM users WHERE id=?', user.id);
+  if (fresh.totp_secret) {
+    // The password was right; a second proof is still needed before any session exists.
+    if (!body.code) return { needsCode: true };
+    const step = checkCode(fresh.totp_secret, body.code, fresh.totp_last);
+    const given = crypto.createHash('sha256').update(String(body.code).trim().toLowerCase()).digest('hex');
+    const spare = JSON.parse(fresh.recovery || '[]');
+    if (step) run('UPDATE users SET totp_last=? WHERE id=?', step, fresh.id);
+    else if (spare.includes(given)) run('UPDATE users SET recovery=? WHERE id=?', JSON.stringify(spare.filter((c) => c !== given)), fresh.id);
+    else {
+      checkFailedLogin(fresh.banned_at ? null : fresh, ip);
+      fail(401, 'That code is not right');
+    }
+  }
   if (fresh.banned_at) {
     startSession(req, res, fresh.id, true);
     return { ok: true, banned: true };
   }
   run("DELETE FROM actions WHERE type='login_fail' AND user_id=?", fresh.id);
+  const known = get('SELECT 1 FROM sessions WHERE user_id=? AND ip=?', fresh.id, ip);
+  if (!known && get('SELECT 1 FROM sessions WHERE user_id=?', fresh.id)) notify(fresh.id, 'security', `New login from ${ip}. Not you? Change your password.`, { link: '#/security' });
   startSession(req, res, fresh.id);
   return { ok: true };
 });
@@ -140,7 +156,7 @@ route('PUT', '/api/profile/avatar', { auth: 'user', raw: true }, async ({ req, u
 function visibleUser(name, viewer) {
   const u = userByName(name);
   const botOff = u?.is_bot && get("SELECT value FROM settings WHERE key='bot_enabled'")?.value === '0';
-  if (!u || ((u.banned_at || botOff) && !isAdmin(viewer))) fail(404, 'User not found');
+  if (!u || u.deleted_at || ((u.banned_at || botOff) && !isAdmin(viewer))) fail(404, 'User not found');
   return u;
 }
 
@@ -246,7 +262,7 @@ route('GET', '/api/search', {}, ({ user, query }) => {
   const q = text(query.get('q') || '', { name: 'Search', max: 60 }).replace(/^@/, '');
   if (!q) return { users: [], videos: [] };
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-  const users = all(`SELECT * FROM users WHERE banned_at IS NULL AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
+  const users = all(`SELECT * FROM users WHERE banned_at IS NULL AND deleted_at IS NULL AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
     AND NOT (is_bot=1 AND EXISTS(SELECT 1 FROM settings WHERE key='bot_enabled' AND value='0')) LIMIT 30`, like, like)
     .filter((u) => !blockedEither(user?.id, u.id)).map(publicUser);
   return { users, videos: listVideos(user, "AND (v.caption LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\') ORDER BY v.id DESC", [like, like], 30) };

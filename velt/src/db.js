@@ -107,6 +107,8 @@ for (const [table, column, type] of [
   ['comments', 'parent_id', 'INTEGER'], ['messages', 'video_id', 'INTEGER'],
   ['videos', 'price_cents', 'INTEGER NOT NULL DEFAULT 0'], ['videos', 'opens_at', 'INTEGER'], // locked posts, time capsules
   ['comments', 'at_ms', 'INTEGER'], ['reactions', 'mood', 'TEXT'],
+  ['users', 'totp_secret', 'TEXT'], ['users', 'totp_pending', 'TEXT'], ['users', 'totp_last', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery', 'TEXT'],
+  ['users', 'deleted_at', 'INTEGER'], ['sessions', 'agent', 'TEXT'],
   ['users', 'personalize', 'INTEGER NOT NULL DEFAULT 1'], ['users', 'interests_reset_at', 'INTEGER NOT NULL DEFAULT 0'],
 ]) if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 db.exec(`
@@ -116,6 +118,12 @@ CREATE TABLE IF NOT EXISTS saves(user_id INTEGER NOT NULL, video_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS comment_likes(user_id INTEGER NOT NULL, comment_id INTEGER NOT NULL, ip TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, comment_id));
 CREATE TABLE IF NOT EXISTS watches(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, best_ratio REAL NOT NULL, times INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
 CREATE TABLE IF NOT EXISTS hidden_posts(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));
+CREATE TABLE IF NOT EXISTS tag_rules(tag TEXT PRIMARY KEY, rule TEXT NOT NULL CHECK(rule IN ('blocked','pinned')), created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS announcements(id INTEGER PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL, ended_at INTEGER);
+CREATE TABLE IF NOT EXISTS ads(id INTEGER PRIMARY KEY, name TEXT NOT NULL, advertiser TEXT NOT NULL, headline TEXT NOT NULL, link TEXT NOT NULL DEFAULT '', file TEXT, mime TEXT,
+  placements TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','paused','deleted')), start_at INTEGER, end_at INTEGER, max_views INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ad_events(ad_id INTEGER NOT NULL, viewer TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(ad_id, viewer, day, kind));
+CREATE TABLE IF NOT EXISTS ad_hides(ad_id INTEGER NOT NULL, user_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY(ad_id, user_id));
 CREATE TABLE IF NOT EXISTS polls(video_id INTEGER PRIMARY KEY, options TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS poll_votes(video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, choice INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(video_id, user_id));
 CREATE TABLE IF NOT EXISTS unlocks(user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, price_cents INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, video_id));

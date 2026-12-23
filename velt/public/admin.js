@@ -1,7 +1,7 @@
 import { el, api, act, toast, usd, when, field, table, ask, graphs } from './ui.js';
 
 const main = document.getElementById('main');
-const TABS = ['overview', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
+const TABS = ['overview', 'ads', 'announcements', 'hashtags', 'users', 'videos', 'comments', 'reports', 'reviews', 'payouts', 'security', 'bot', 'settings', 'cloudflare', 'audit', 'backups'];
 const show = (title, ...c) => main.replaceChildren(el('h1', {}, title), el('div', {}, c));
 const btn = (label, fn, cls = '') => el('button', { class: cls, onclick: act(fn) }, label);
 const reasonAsk = async (title, extra = []) => ask(title, [...extra, { name: 'reason', label: 'Reason (required, stored in the audit log)', required: true }]);
@@ -33,12 +33,81 @@ const userActions = (u) => el('div', { class: 'row wrap' },
   u.banned
     ? btn('Unban', async () => { const a = await ask(`Unban @${u.username}`, [{ name: 'reason', label: 'Reason (optional)' }]); if (a) { await api('POST', `/api/admin/users/${u.id}/unban`, a); await done('Unbanned'); } })
     : u.role === 'admin' ? null : btn('Ban', async () => { const a = await reasonAsk(`Ban @${u.username}`); if (a) { await api('POST', `/api/admin/users/${u.id}/ban`, a); await done('Banned'); } }, 'danger'),
+  u.twoFactor ? btn('Turn off 2-step', async () => { const a = await reasonAsk(`Turn off two-step login for @${u.username}`); if (a) { await api('POST', `/api/admin/users/${u.id}/2fa-off`, a); await done('Turned off'); } }, 'ghost') : null,
   u.isBot || u.banned ? null : btn(u.role === 'admin' ? 'Remove admin' : 'Make admin', async () => {
     if (!(await ask(`${u.role === 'admin' ? 'Remove admin from' : 'Make'} @${u.username}${u.role === 'admin' ? '' : ' an admin'}?`, []))) return;
     await api('POST', `/api/admin/users/${u.id}/role`, { role: u.role === 'admin' ? 'user' : 'admin' }); await done('Saved');
   }, 'ghost'));
 
+// Ad form shared by "new" and "edit".
+function adForm(ad) {
+  const f = { name: el('input', { required: true, maxlength: 60 }), advertiser: el('input', { required: true, maxlength: 60 }), headline: el('input', { required: true, maxlength: 120 }),
+    link: el('input', { placeholder: 'https://', maxlength: 200 }), startAt: el('input', { type: 'datetime-local' }), endAt: el('input', { type: 'datetime-local' }), maxViews: el('input', { type: 'number', min: 0 }) };
+  const local = (ms) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+  if (ad) Object.assign(f.name, { value: ad.name }), f.advertiser.value = ad.advertiser, f.headline.value = ad.headline, f.link.value = ad.link, f.startAt.value = local(ad.startAt), f.endAt.value = local(ad.endAt), f.maxViews.value = ad.maxViews || '';
+  const where = { home: el('input', { type: 'checkbox', checked: ad ? ad.placements.includes('home') : true }), flow: el('input', { type: 'checkbox', checked: ad ? ad.placements.includes('flow') : true }) };
+  const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime', required: !ad });
+  return el('form', { class: 'card narrow', onsubmit: act(async () => {
+    const time = (i) => (i.value ? new Date(i.value).getTime() : null);
+    const body = { name: f.name.value, advertiser: f.advertiser.value, headline: f.headline.value, link: f.link.value, maxViews: Number(f.maxViews.value) || 0,
+      startAt: time(f.startAt), endAt: time(f.endAt), placements: Object.keys(where).filter((k) => where[k].checked) };
+    const id = ad ? ad.id : (await api('POST', '/api/admin/ads', body)).id;
+    if (ad) await api('PATCH', `/api/admin/ads/${id}`, body);
+    if (file.files[0]) await api('PUT', `/api/admin/ads/${id}/file`, file.files[0]);
+    if (!ad) await api('PATCH', `/api/admin/ads/${id}`, { status: 'active' });
+    await done(ad ? 'Ad saved' : 'Ad is running');
+  }) }, el('h3', {}, ad ? `Edit “${ad.name}”` : 'New ad'), field('Your name for it (only you see this)', f.name), field('Advertiser shown to people', f.advertiser), field('Headline', f.headline),
+  field('Link (opens when “Learn more” is pressed)', f.link), field(ad ? 'Replace picture or video' : 'Picture or video', file),
+  el('label', { class: 'check' }, where.home, 'Show in Home'), el('label', { class: 'check' }, where.flow, 'Show in Flow (videos)'),
+  field('Start (empty = now)', f.startAt), field('End (empty = no end)', f.endAt), field('Stop after this many views (0 = no limit)', f.maxViews),
+  el('button', {}, ad ? 'Save changes' : 'Create and start'));
+}
+
 const views = {
+  async ads() {
+    const d = await api('GET', '/api/admin/ads');
+    const every = el('input', { type: 'number', min: 2, max: 50, value: d.every });
+    const editor = el('div', {}, adForm());
+    const preview = (a) => (!a.src ? '—' : a.mime.startsWith('video/') ? el('video', { src: a.src, class: 'ad-thumb', muted: true, controls: true }) : el('img', { src: a.src, class: 'ad-thumb', alt: a.headline }));
+    show('Ads',
+      el('div', { class: 'card' },
+        el('strong', {}, d.enabled ? 'Ads are ON' : 'Ads are OFF: nobody sees any ad'), ' ',
+        btn(d.enabled ? 'Turn all ads off' : 'Turn ads on', async () => { await api('PUT', '/api/admin/settings', { ads_enabled: d.enabled ? 0 : 1 }); await done('Saved'); }, d.enabled ? 'danger' : ''),
+        el('form', { class: 'row wrap', onsubmit: act(async () => { await api('PUT', '/api/admin/settings', { ads_every_n_posts: Number(every.value) }); await done('Saved'); }) }, el('span', {}, 'Show one ad after every'), every, el('span', {}, 'posts'), el('button', { class: 'ghost' }, 'Save')),
+        el('p', { class: 'muted' }, 'A view counts once per person per ad per day. Your own views and clicks as admin are never counted. Collect payment from advertisers yourself.')),
+      d.ads.length ? table(['Ad', 'Preview', 'State', 'Views', 'Clicks', 'Click rate', 'Hidden by', 'Last 14 days (views/clicks)', 'Actions'], d.ads.map((a) => [
+        el('div', {}, el('strong', {}, a.name), el('div', { class: 'muted small' }, `${a.advertiser} · ${a.placements.join(' + ')}`), el('div', { class: 'small' }, a.link)),
+        preview(a), a.state, a.views + (a.maxViews ? ` / ${a.maxViews}` : ''), a.clicks, `${a.ctr}%`,
+        a.hides.map((h) => `${h.reason || 'no reason'}: ${h.n}`).join(', ') || '0',
+        a.daily.map((x) => `${x.day.slice(5)}: ${x.views}/${x.clicks}`).join(', ') || '—',
+        el('div', { class: 'row wrap' },
+          btn(a.status === 'active' ? 'Pause' : 'Start', async () => { await api('PATCH', `/api/admin/ads/${a.id}`, { status: a.status === 'active' ? 'paused' : 'active' }); await done('Saved'); }),
+          btn('Edit', async () => { editor.replaceChildren(adForm(a)); editor.scrollIntoView({ behavior: 'smooth' }); }, 'ghost'),
+          btn('Delete', async () => { if (await ask(`Delete “${a.name}”?`, [])) { await api('DELETE', `/api/admin/ads/${a.id}`); await done('Deleted'); } }, 'danger'))])) : el('p', { class: 'muted' }, 'No ads yet. Create one below.'),
+      editor);
+  },
+
+  async hashtags() {
+    const { tags } = await api('GET', '/api/admin/tags');
+    const name = el('input', { required: true, maxlength: 50, placeholder: 'hashtag' });
+    const set = async (tag, rule) => { await api('PUT', `/api/admin/tags/${encodeURIComponent(tag)}`, { rule }); await done('Saved'); };
+    show('Hashtags',
+      el('p', { class: 'muted' }, 'Pinned tags show first in Trending. Blocked tags leave Trending, search by tag and the For You feed; the posts stay on their profile.'),
+      el('form', { class: 'row wrap', onsubmit: act(async (e) => set(name.value, e.submitter.value)) }, name, el('button', { value: 'pinned' }, 'Pin'), el('button', { value: 'blocked', class: 'danger' }, 'Block')),
+      table(['Tag', 'Posts', 'Rule', 'Actions'], tags.map((t) => [`#${t.tag}`, t.posts, t.rule || '', el('div', { class: 'row wrap' },
+        t.rule ? btn('Clear', () => set(t.tag, null), 'ghost') : [btn('Pin', () => set(t.tag, 'pinned'), 'ghost'), btn('Block', () => set(t.tag, 'blocked'), 'danger')])])));
+  },
+
+  async announcements() {
+    const { announcements } = await api('GET', '/api/admin/announcements');
+    const message = el('textarea', { rows: 3, maxlength: 300, required: true });
+    show('Announcements',
+      el('form', { class: 'card narrow', onsubmit: act(async () => { await api('POST', '/api/admin/announcements', { text: message.value }); await done('Everyone will see it on Home'); }) },
+        field('Message for everyone (replaces the current one)', message), el('button', {}, 'Publish')),
+      table(['Message', 'Published', 'State'], announcements.map((a) => [a.text, when(a.createdAt),
+        a.endedAt ? 'ended' : btn('End now', async () => { await api('POST', `/api/admin/announcements/${a.id}/end`, {}); await done('Ended'); }, 'ghost')])));
+  },
+
   async overview() {
     const o = await api('GET', '/api/admin/overview');
     const tile = (label, value, href) => el('a', { class: 'card', href }, el('h3', {}, label), el('div', { class: 'big' }, value));
@@ -192,7 +261,7 @@ const views = {
     const { settings } = await api('GET', '/api/admin/settings');
     const LABELS = {
       site_name: 'Site name', maintenance_mode: 'Maintenance mode (1 = on)', earn_rate_cents_per_1000: 'Earn rate: cents per 1,000 views', min_payout_cents: 'Minimum payout (cents)', payout_fee_cents: 'Payout fee (cents)',
-      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
+      max_upload_mb: 'Max upload size (MB)', max_video_seconds: 'Max video length (seconds)', backup_interval_hours: 'Backup every N hours', ads_enabled: 'Ads (1 = on)', feed_weight_topics: 'Feed: pull of liked topics (100 = normal)', feed_weight_creator: 'Feed: pull of liked creators', feed_weight_popular: 'Feed: pull of popular posts', feed_weight_fresh: 'Feed: pull of new posts', ads_every_n_posts: 'Show one ad after every N posts', foryou_discovery_percent: 'For You: % of feed outside the person’s taste (0 = none while matches last)',
       sec_like_max: 'Ban above this many likes per window', sec_dislike_max: 'Ban above this many dislikes per window', sec_follow_max: 'Ban above this many follows per window', sec_ip_multiplier: 'Per-IP limit = account limit ×',
       sec_window_seconds: 'Window (seconds)', sec_new_account_hours: 'Account is “brand new” for (hours)', sec_new_burst_max: 'New account: ban above this many likes+follows per window',
       sec_signup_max_per_ip: 'Ban signups above this many per IP', sec_signup_window_minutes: 'Signup window (minutes)', sec_login_fail_max: 'Failed logins that lock an account', sec_login_fail_ip_max: 'Failed logins that block an IP', sec_login_window_minutes: 'Failed-login window (minutes)',

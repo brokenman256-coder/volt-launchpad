@@ -33,7 +33,7 @@ function links() {
   return [
     ['#/', 'home', 'Home'], ['#/explore', 'search', 'Discover', 0, 'top'], ['#/reels', 'reels', 'Flow'], ['#/upload', 'upload', 'Create'], ['#/inbox', 'inbox', 'Messages', state.unreadMessages],
     ['#/notifications', 'bell', 'Notifications', state.unreadNotifications + state.followRequests, 'top'],
-    ['#/wallet', 'wallet', 'Wallet', 0, 'extra'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'], ['#/interests', 'spark', 'Your interests', 0, 'extra'],
+    ['#/wallet', 'wallet', 'Wallet', 0, 'extra'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'], ['#/interests', 'spark', 'Your interests', 0, 'extra'], ['#/security', 'shield', 'Security', 0, 'extra'],
     ['#/cases', 'cases', 'My cases', 0, 'extra'], ['#/u/' + state.me.username, 'user', 'Profile'],
     ...(state.me.role === 'admin' ? [['/admin', 'admin', 'Admin', 0, 'extra']] : []),
   ];
@@ -200,7 +200,8 @@ async function comments(video, counter, changed) {
   await load();
 }
 
-function player(videos, more) {
+function player(videos, more, ads = { ads: [] }) {
+  let count = 0, shown = 0;
   const feed = el('div', { class: 'feed' });
   const watcher = new IntersectionObserver((entries) => {
     for (const e of entries) {
@@ -211,7 +212,11 @@ function player(videos, more) {
       } else v?.pause();
     }
   }, { root: feed, threshold: 0.6 });
-  const add = (list) => list.forEach((v) => { const s = slide(v); feed.append(s); watcher.observe(s); });
+  const put = (s) => { feed.append(s); watcher.observe(s); };
+  const add = (list) => list.forEach((v) => {
+    put(slide(v));
+    if (ads.ads.length && ++count % ads.every === 0) put(posts.adSlide(ads.ads[shown++ % ads.ads.length]));
+  });
   const key = (e) => {
     if (document.querySelector('dialog') || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
     e.preventDefault();
@@ -222,6 +227,7 @@ function player(videos, more) {
   cleanup.push(() => { document.body.classList.remove('reels'); watcher.disconnect(); removeEventListener('keydown', key); feed.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); });
   main.replaceChildren(feed);
   add(videos);
+  if (ads.ads.length && !shown && videos.length < ads.every) put(posts.adSlide(ads.ads[shown++]));
   return feed;
 }
 
@@ -239,19 +245,32 @@ pages[''] = async () => {
     for (const e of entries) { if (e.isIntersecting) e.target.play().catch(() => {}); else e.target.pause(); }
   }, { threshold: 0.6 });
   const end = el('div', { class: 'muted center pad' });
+  const ads = await api('GET', '/api/ads?placement=home').catch(() => ({ ads: [] }));
+  let shown = 0;
   const load = async () => {
     if (loading || done) return;
     loading = true;
     const { posts: rows } = await api('GET', `/api/home?tab=${following ? 'following' : 'foryou'}&seen=${seen.slice(-500).join(',')}`);
     const fresh = rows.filter((v) => !seen.includes(v.id));
     done = fresh.length < 6;
-    fresh.forEach((v) => { seen.push(v.id); list.append(posts.postCard(v, playing)); });
+    fresh.forEach((v) => {
+      seen.push(v.id); list.append(posts.postCard(v, playing));
+      if (ads.ads.length && seen.length % ads.every === 0) list.append(posts.adCard(ads.ads[shown++ % ads.ads.length]));
+    });
+    // A short feed still shows one ad, so a small site can run them from the start.
+    if (done && !shown && seen.length && ads.ads.length) list.append(posts.adCard(ads.ads[shown++]));
     end.textContent = done && seen.length ? 'You are all caught up.' : '';
     loading = false;
   };
   const tabs = state.me ? el('div', { class: 'segmented' }, [['foryou', 'For you'], ['following', 'Following']].map(([key, label]) =>
     el('button', { class: key === homeTab ? 'on' : '', onclick: () => { homeTab = key; render(); } }, label))) : null;
   const tray = await posts.storyTray();
+  const notice = el('div', {});
+  api('GET', '/api/announcement').then(({ announcement: a }) => {
+    if (!a || localStorage.getItem('velt_seen_notice') === String(a.id)) return;
+    notice.replaceChildren(el('div', { class: 'notice row' }, el('span', { 'aria-hidden': 'true' }, '📣'), el('span', { class: 'grow' }, a.text),
+      el('button', { class: 'link', onclick: () => { localStorage.setItem('velt_seen_notice', String(a.id)); notice.replaceChildren(); } }, 'Got it')));
+  }).catch(() => {});
   await load();
   const aside = el('aside', { class: 'suggest' });
   const trends = el('div', {});
@@ -272,7 +291,7 @@ pages[''] = async () => {
       return el('div', { class: 'row' }, avatar(u, 36), el('div', { class: 'grow' }, userLink(u, true), el('div', { class: 'muted small' }, `${u.followers} ${u.followers === 1 ? 'follower' : 'followers'}`)), button);
     }));
   }).catch(() => {});
-  main.replaceChildren(el('div', { class: 'home' }, el('div', { class: 'column' }, tray, tabs, list,
+  main.replaceChildren(el('div', { class: 'home' }, el('div', { class: 'column' }, notice, tray, tabs, list,
     seen.length ? null : empty('empty-feed', 'Nothing to see yet', following ? 'Follow people to fill this tab.' : 'Be the first to post.', el('a', { class: 'button', href: following ? '#/explore' : '#/upload' }, following ? 'Discover people' : 'Create a post')),
     end), aside));
   const more = new IntersectionObserver((e) => e[0].isIntersecting && load(), { rootMargin: '600px' });
@@ -294,7 +313,7 @@ pages.reels = async () => {
   };
   const first = await load();
   if (!first.length) return page(null, empty('empty-feed', 'No videos yet', 'Be the first to post.', el('a', { class: 'button', href: '#/upload/video' }, 'Upload a video')));
-  player(first, load);
+  player(first, load, await api('GET', '/api/ads?placement=flow').catch(() => ({ ads: [] })));
 };
 
 pages.v = async (id) => {
@@ -315,7 +334,15 @@ const ACCOUNT = [['username', 'Username', 'text', 'username'], ['displayName', '
 
 const signedIn = async () => { await refresh(); go(state.appealOnly ? '#/cases' : '#/'); };
 pages.login = () => authForm('Log in', [['username', 'Username', 'text', 'username'], ['password', 'Password', 'password', 'current-password']], 'Log in',
-  async (v) => { await api('POST', '/api/login', v); await signedIn(); }, el('p', {}, el('a', { href: '#/register' }, 'Create an account')));
+  async (v) => {
+    const r = await api('POST', '/api/login', v);
+    if (r.needsCode) {
+      const c = await ask('Two-step login', [{ name: 'code', label: '6-digit code from your app (or a backup code)', required: true }], 'Log in');
+      if (!c) return;
+      await api('POST', '/api/login', { ...v, code: c.code });
+    }
+    await signedIn();
+  }, el('p', {}, el('a', { href: '#/register' }, 'Create an account')));
 pages.register = () => authForm('Create your account', ACCOUNT, 'Sign up', async (v) => { await api('POST', '/api/register', v); await signedIn(); },
   el('p', {}, el('a', { href: '#/login' }, 'I already have an account')));
 pages.setup = () => authForm('Set up your admin account', ACCOUNT, 'Create admin', async (v) => { await api('POST', '/api/setup', v); await signedIn(); },
@@ -408,6 +435,8 @@ pages.u = async (name) => {
   const u = p.user;
   const toggle = (label, fn) => el('button', { class: label === 'Follow' ? '' : 'ghost', onclick: act(async () => { if (needLogin()) return; await fn(); await render(); }) }, label);
   const stat = (n, one, many, href) => el(href ? 'a' : 'div', href ? { href } : {}, el('strong', {}, n), ' ', n === 1 ? one : many);
+  const badges = el('div', { class: 'chips badges' });
+  api('GET', `/api/users/${encodeURIComponent(u.username)}/badges`).then((r) => badges.replaceChildren(...r.badges.map((b) => el('span', { class: 'chip' }, `${b.icon} ${b.name}`)))).catch(() => {});
   page(null,
     el('header', { class: 'profile' },
       p.hasStory
@@ -430,6 +459,7 @@ pages.u = async (name) => {
           }),
           toggle(p.blocked ? 'Unblock' : 'Block', () => api(p.blocked ? 'DELETE' : 'POST', `/api/users/${u.username}/block`, {})),
           el('button', { class: 'ghost', onclick: act(() => report('user', u.id)) }, 'Report')])),
+    badges,
     el('div', { class: 'tabline' }, el('span', { class: 'on' }, icon('grid'), 'Posts'), p.isMe ? el('a', { href: '#/saved' }, icon('bookmark'), 'Saved') : null),
     p.locked ? el('p', { class: 'center' }, el('strong', {}, 'This account is private.'), ' Follow to see their posts and stories.')
       : p.videos.length ? grid(p.videos) : el('p', { class: 'muted center' }, 'No posts yet.'));
@@ -456,7 +486,51 @@ pages.settings = async () => {
     el('h2', {}, 'Blocked accounts'),
     blocked.length ? el('div', { class: 'list' }, blocked.map((u) => el('div', { class: 'row' }, userLink(u),
       el('button', { class: 'ghost', onclick: act(async () => { await api('DELETE', `/api/users/${u.username}/block`); await render(); }) }, 'Unblock')))) : el('p', { class: 'muted' }, 'You have not blocked anyone.'),
+    el('a', { class: 'button ghost', href: '#/security' }, 'Password and security'), ' ',
     el('button', { class: 'ghost', onclick: act(logout) }, 'Log out'));
+};
+
+pages.security = async () => {
+  if (needLogin()) return;
+  const r = await api('GET', '/api/sessions');
+  const secretBox = (label, auto = 'current-password') => el('input', { type: 'password', autocomplete: auto, required: true, 'aria-label': label });
+  const current = secretBox('Current password'), next = secretBox('New password', 'new-password');
+  const password = [{ name: 'password', label: 'Your password', type: 'password', required: true }];
+  const turnOn = act(async () => {
+    const v = await ask('Turn on two-step login', password, 'Continue');
+    if (!v) return;
+    const s = await api('POST', '/api/2fa/start', v);
+    const c = await ask('Add this key to an authenticator app', [{ name: 'key', label: 'Key (type it into Google Authenticator or similar)', value: s.secret.match(/.{1,4}/g).join(' ') },
+      { name: 'code', label: '6-digit code the app shows', required: true }], 'Turn on');
+    if (!c) return;
+    const done = await api('POST', '/api/2fa/enable', { code: c.code });
+    await ask('Save these backup codes now', [{ name: 'codes', label: 'Each works once if you lose your phone. They are not shown again.', type: 'textarea', value: done.recoveryCodes.join('\n') }], 'I saved them');
+    render();
+  });
+  const turnOff = act(async () => {
+    const v = await ask('Turn off two-step login', password, 'Turn off');
+    if (v) { await api('POST', '/api/2fa/disable', v); render(); }
+  });
+  page('Security',
+    el('form', { class: 'card narrow', onsubmit: act(async () => {
+      await api('POST', '/api/password', { current: current.value, next: next.value });
+      current.value = next.value = '';
+      toast('Password changed. Other devices were logged out.');
+    }) }, el('h2', {}, 'Change password'), field('Current password', current), field('New password (8+ characters)', next), el('button', {}, 'Change password')),
+    el('div', { class: 'card narrow' }, el('h2', {}, `Two-step login: ${r.twoFactor ? 'on' : 'off'}`),
+      el('p', { class: 'muted' }, 'Asks for a code from your phone as well as your password.'),
+      el('button', { class: r.twoFactor ? 'ghost' : '', onclick: r.twoFactor ? turnOff : turnOn }, r.twoFactor ? 'Turn off' : 'Turn on')),
+    el('div', { class: 'card narrow' }, el('h2', {}, 'Logged-in devices'),
+      r.sessions.map((s) => el('p', {}, el('strong', {}, s.current ? 'This device' : 'Another device'), el('br'), el('span', { class: 'muted small' }, `${s.ip} · since ${when(s.createdAt)} · ${s.agent.slice(0, 60)}`))),
+      r.sessions.length > 1 ? el('button', { class: 'ghost', onclick: act(async () => { await api('POST', '/api/sessions/logout-others', {}); render(); }) }, 'Log out other devices') : null),
+    el('div', { class: 'card narrow' }, el('h2', {}, 'Delete account'),
+      el('p', { class: 'muted' }, 'Removes your posts, comments, messages and profile for good. Money records are kept.'),
+      el('button', { class: 'danger', onclick: act(async () => {
+        const v = await ask('Delete your account for good? This cannot be undone.', password, 'Delete my account');
+        if (!v) return;
+        await api('POST', '/api/account/delete', v);
+        await refresh(); toast('Your account was deleted'); go('#/login');
+      }) }, 'Delete my account')));
 };
 
 async function logout() {
@@ -571,7 +645,7 @@ pages.cases = async () => {
 
 const HELP = {
   Wallet: 'Your money, tips and withdrawals', Studio: 'Charts of views, likes and earnings', Saved: 'Posts you kept',
-  'Your interests': 'Why you see what you see', 'My cases': 'Your reports and reviews', Admin: 'Run the site',
+  'Your interests': 'Why you see what you see', Security: 'Password, two-step login, devices', 'My cases': 'Your reports and reviews', Admin: 'Run the site',
 };
 pages.more = () => {
   if (needLogin()) return;

@@ -72,18 +72,21 @@ export function rank(user, rows) {
   const hidden = new Set(all('SELECT video_id id FROM hidden_posts WHERE user_id=?', user.id).map((r) => r.id));
   const likes = new Map(all("SELECT r.video_id id, COUNT(*) n FROM reactions r JOIN users u ON u.id=r.user_id AND u.banned_at IS NULL WHERE r.kind='like' GROUP BY r.video_id").map((r) => [r.id, r.n]));
 
-  const scored = rows.filter((v) => !hidden.has(v.id)).map((v) => {
+  const weight = (name) => setting(`feed_weight_${name}`) / 100;
+  const [wTopic, wCreator, wPopular, wFresh] = ['topics', 'creator', 'popular', 'fresh'].map(weight);
+  const blocked = new Set([...tagRules()].filter(([, rule]) => rule === 'blocked').map(([t]) => t));
+  const scored = rows.filter((v) => !hidden.has(v.id) && !features(v).tags.some((t) => blocked.has(t))).map((v) => {
     const f = features(v);
-    const topics = f.tags.map((t) => ({ n: 3 * tag(t), why: `Because you like #${t}` }));
+    const topics = f.tags.map((t) => ({ n: 3 * wTopic * tag(t), why: `Because you like #${t}` }));
     const wordScore = f.words.reduce((n, w) => n + word(w), 0);
     const parts = [...topics,
-      { n: 2 * creator(f.creator), why: 'Because you enjoy this creator' },
+      { n: 2 * wCreator * creator(f.creator), why: 'Because you enjoy this creator' },
       { n: Math.max(-2, Math.min(2, wordScore)), why: 'Similar to posts you liked' },
       { n: Math.min(2, peers.get(v.id) || 0), why: 'Liked by people with your taste' }];
     const interest = parts.reduce((n, x) => n + x.n, 0) + (interestIsKnown(p) ? 0.5 * format(f.format) : 0);
     const best = parts.reduce((a, b) => (b.n > a.n ? b : a), { n: 0, why: '' });
     const fresh = 1 / (1 + (now() - v.created_at) / 86400_000);
-    const score = interest + 0.15 * Math.log1p(likes.get(v.id) || 0) + 0.3 * fresh;
+    const score = interest + wPopular * 0.15 * Math.log1p(likes.get(v.id) || 0) + wFresh * 0.3 * fresh;
     // Lower tier sorts first: pinned by admin, matches your taste, everything else, disliked, already seen, your own.
     const tier = v.user_id === user.id ? 5 : seen.has(v.id) ? 4 : v.featured ? 0 : interest > 0.05 ? 1 : interest < -0.05 ? 3 : 2;
     return { v, score, tier, why: tier === 0 ? 'Featured' : tier === 1 ? best.why || 'Matches your interests' : tier === 2 ? 'Something new for you' : '' };
@@ -106,4 +109,23 @@ function mixDiscovery(list) {
     out.push(explore ? other.shift() : matched.shift());
   }
   return [...out, ...rest];
+}
+
+/* ---------- hashtags ---------- */
+export const tagRules = () => new Map(all('SELECT tag, rule FROM tag_rules').map((r) => [r.tag, r.rule]));
+
+/** Suggests tags for a caption being typed: tags that usually go with these words, then the words themselves. */
+export function suggestTags(caption, posts) {
+  const rules = tagRules();
+  const mine = features({ caption, user_id: 0, kind: '' });
+  const score = new Map();
+  const add = (tag, n) => { if (!mine.tags.includes(tag) && rules.get(tag) !== 'blocked') score.set(tag, (score.get(tag) || 0) + n); };
+  for (const post of posts) {
+    const f = features(post);
+    const shared = f.words.filter((w) => mine.words.includes(w)).length + f.tags.filter((t) => mine.tags.includes(t)).length;
+    f.tags.forEach((t) => add(t, shared * 5 + 0.2 + (mine.words.includes(t) ? 5 : 0)));
+  }
+  mine.words.forEach((w) => add(w, 1));
+  for (const [tag, rule] of rules) if (rule === 'pinned') add(tag, 2);
+  return [...score].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([tag]) => tag);
 }

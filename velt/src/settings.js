@@ -11,6 +11,13 @@ export const SETTINGS = {
   max_video_seconds: [180, 5, 600],
   backup_interval_hours: [6, 1, 168],
   foryou_discovery_percent: [0, 0, 100],
+  // How strongly each thing pulls a post up the For You feed (100 = normal).
+  feed_weight_topics: [100, 0, 300],
+  feed_weight_creator: [100, 0, 300],
+  feed_weight_popular: [100, 0, 300],
+  feed_weight_fresh: [100, 0, 300],
+  ads_enabled: [1, 0, 1],
+  ads_every_n_posts: [4, 2, 50],
   // Security bot: going OVER a number bans the account immediately.
   sec_like_max: [30, 1, 100000],
   sec_dislike_max: [20, 1, 100000],
@@ -38,6 +45,7 @@ export const SETTINGS = {
   rl_report: [10, 1, 100000],
   rl_payout: [5, 1, 100000],
   rl_watch: [240, 1, 100000],
+  rl_ad: [120, 1, 100000],
 };
 
 export function setting(name) {
