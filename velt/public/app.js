@@ -31,9 +31,9 @@ function connect() {
 function links() {
   // [href, icon, label, badge, where] - where: 'extra' = sidebar + phone menu, 'top' = sidebar + phone top bar
   return [
-    ['#/', 'home', 'Home'], ['#/explore', 'search', 'Discover', 0, 'top'], ['#/reels', 'reels', 'Flow'], ['#/inbox', 'inbox', 'Messages', state.unreadMessages],
-    ['#/notifications', 'bell', 'Notifications', state.unreadNotifications + state.followRequests, 'top'], ['#/upload', 'upload', 'Create'],
-    ['#/wallet', 'wallet', 'Wallet'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'], ['#/interests', 'spark', 'Your interests', 0, 'extra'],
+    ['#/', 'home', 'Home'], ['#/explore', 'search', 'Discover', 0, 'top'], ['#/reels', 'reels', 'Flow'], ['#/upload', 'upload', 'Create'], ['#/inbox', 'inbox', 'Messages', state.unreadMessages],
+    ['#/notifications', 'bell', 'Notifications', state.unreadNotifications + state.followRequests, 'top'],
+    ['#/wallet', 'wallet', 'Wallet', 0, 'extra'], ['#/studio', 'chart', 'Studio', 0, 'extra'], ['#/saved', 'bookmark', 'Saved', 0, 'extra'], ['#/interests', 'spark', 'Your interests', 0, 'extra'],
     ['#/cases', 'cases', 'My cases', 0, 'extra'], ['#/u/' + state.me.username, 'user', 'Profile'],
     ...(state.me.role === 'admin' ? [['/admin', 'admin', 'Admin', 0, 'extra']] : []),
   ];
@@ -569,10 +569,18 @@ pages.cases = async () => {
     table(['Case', 'About', 'Reason', 'Status', 'Result', 'Review'], c.reports.map((r) => [r.caseNo, r.targetType, r.reason, r.status.replace('_', ' '), r.resolution || '', review('report', r)]), 'You have not reported anything.'));
 };
 
+const HELP = {
+  Wallet: 'Your money, tips and withdrawals', Studio: 'Charts of views, likes and earnings', Saved: 'Posts you kept',
+  'Your interests': 'Why you see what you see', 'My cases': 'Your reports and reviews', Admin: 'Run the site',
+};
 pages.more = () => {
   if (needLogin()) return;
-  page('More', el('div', { class: 'list' }, links().filter((l) => l[4]).map(([href, name, label, badge]) =>
-    el('a', { class: 'row item', href }, icon(name), el('span', { class: 'grow' }, label), badge ? el('b', { class: 'badge' }, badge) : null))));
+  const row = (href, picture, label, hint, badge) => el('a', { class: 'row item menu-row', href }, el('span', { class: 'menu-icon' }, icon(picture)),
+    el('span', { class: 'grow' }, el('strong', {}, label), el('small', { class: 'muted' }, hint)), badge ? el('b', { class: 'badge' }, badge) : null);
+  page('Menu', el('div', { class: 'list' },
+    links().filter((l) => l[4] === 'extra').map(([href, name, label, badge]) => row(href, name, label, HELP[label], badge)),
+    row('#/settings', 'user', 'Edit profile', 'Name, photo, private account')),
+  el('p', { class: 'muted small' }, 'Tip: open your browser menu and choose "Add to Home screen" to use this like an app.'));
 };
 
 // One screen is drawn at a time, so a slow earlier screen can never paint over a newer one.

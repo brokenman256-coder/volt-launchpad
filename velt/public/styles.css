@@ -287,16 +287,72 @@ body.reels #main{padding-bottom:0}
 #toast{border-radius:999px;bottom:calc(var(--nav) + 24px)}
 .admin #nav{display:none}
 
+/* ---------- app feel and plain labels ---------- */
+html{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:none}
+button,.button,#nav a,#topbar a,.tile,.thumb{user-select:none;touch-action:manipulation}
+button:active,#nav a:active,.button:active{transform:scale(.96)}
+#topbar{padding-top:env(safe-area-inset-top);height:calc(var(--top) + env(safe-area-inset-top))}
+#main{padding-top:calc(var(--top) + env(safe-area-inset-top))}
+#nav a:not(.brand){flex-direction:column;gap:1px}
+#nav .label{position:static;width:auto;height:auto;clip-path:none;font-size:10px;font-weight:600;line-height:1.1;white-space:nowrap}
+#nav a[href="#/upload"] .ico{width:34px;height:34px;padding:6px}
+.bar{justify-content:space-between;gap:4px}.bar>.grow{display:none}
+.bar button.act{flex:1;min-width:0;flex-direction:column;align-items:center;gap:1px;border-radius:14px;padding:6px 2px}
+.bar button.act small,button.act.save small{font-size:10px;font-weight:600}
+.menu-row{background:var(--surface);border:1px solid var(--line);margin-bottom:6px;padding:12px}
+.menu-row small{display:block}.menu-icon{width:42px;height:42px;border-radius:14px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--accent)}
+
+/* ---------- create ---------- */
+.create{max-width:520px;margin:0 auto;border-radius:26px}
+.create.over{outline:3px dashed var(--accent);outline-offset:6px}
+.hidden-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;padding:0;border:0}
+.drop{display:flex;flex-direction:column;gap:12px;text-align:center;align-items:stretch}
+.drop img{align-self:center;max-width:60%;height:auto}.drop h2{margin:0;font-size:20px}
+button.tile{background:var(--surface);background-image:none;color:var(--text);border:2px solid var(--line);border-radius:22px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:2px;flex:1}
+button.tile.main{border:0;background-image:var(--ring);color:#fff;padding:26px}
+.tile .emoji{font-size:30px}.tile strong{font-size:16px}.tile small{opacity:.8;font-weight:400}
+.tiles{display:flex;gap:12px}
+.editor{display:flex;flex-direction:column;gap:12px}.editor h3{margin:8px 0 0;font-size:15px}.editor .field{margin:0}
+.stage-preview{background:#000;border-radius:22px;overflow:hidden;display:flex;justify-content:center}
+.stage-preview img,.stage-preview video{max-width:100%;max-height:52dvh;display:block}
+.thumbs,.looks{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px}.thumbs:empty{display:none}
+.thumb{position:relative;width:76px;height:76px;flex:none}.thumb img{width:100%;height:100%;object-fit:cover;border-radius:14px}
+.thumb button{position:absolute;width:26px;height:26px;padding:0;border-radius:50%;background:rgba(0,0,0,.7);background-image:none;color:#fff;line-height:1;font-size:17px}
+.thumb .x{right:2px;top:2px}.thumb .left{left:2px;bottom:2px}
+button.thumb.add{background:var(--soft);background-image:none;color:var(--text);border-radius:14px;font-size:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0}.thumb.add small{font-size:10px}
+button.look{background:none;background-image:none;color:var(--muted);padding:0;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:2px;flex:none}
+.look img{width:62px;height:62px;object-fit:cover;border-radius:14px;border:3px solid transparent}.look.on{color:var(--text)}.look.on img{border-color:var(--accent)}
+.where{display:flex;gap:10px}
+.where button{flex:1;background:var(--surface);background-image:none;color:var(--text);border:2px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;align-items:center}
+.where button.on{border-color:var(--accent);background:var(--soft)}.where small{font-weight:400;color:var(--muted)}
+.editor .chips{margin:0}button.chip{background:var(--surface);background-image:none;color:var(--text)}
+.options{display:flex;flex-direction:column;gap:8px}
+.option{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:0}
+.option-head{display:flex;gap:12px;align-items:center;padding:12px 14px;cursor:pointer}
+.option-head small{display:block}.option-head .emoji{font-size:22px}
+.option-body{padding:0 14px 14px}
+input.switch{appearance:none;width:46px;height:28px;flex:none;border-radius:20px;background:var(--line);border:0;padding:3px;cursor:pointer;transition:background .2s}
+input.switch::before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+input.switch:checked{background:#12b8a6}input.switch:checked::before{transform:translateX(18px)}
+.problem{background:rgba(201,42,42,.14);border:1px solid var(--bad);border-radius:16px;padding:12px 14px;margin:0 0 12px}
+.sending{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px}.sending progress{height:12px}
+.share-bar{position:sticky;bottom:calc(var(--nav) + 18px + env(safe-area-inset-bottom));display:flex;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:2}
+.share-button{flex:1;font-size:16px;padding:12px}
+
 @media(min-width:900px){
   .post{margin:0 0 22px}
   .home .column{max-width:500px}
   #nav{left:12px;top:12px;bottom:12px;right:auto;width:calc(var(--side) - 24px);height:auto;border-radius:28px;padding:10px;overflow-y:auto}
   #nav .brand{display:inline-flex;padding:14px 12px 18px}
-  #nav a:not(.brand){border-radius:999px;padding:10px 14px}
+  #nav a:not(.brand){flex-direction:row;gap:16px;border-radius:999px;padding:10px 14px}
+  #nav .label{font-size:15px}
+  .share-bar{bottom:12px}
+  #topbar{padding-top:0}
   #nav a.on:not(.brand){background:var(--ring);color:#fff}
   #nav a.on .avatar{outline-color:#fff}
   #nav a[href="#/upload"] .ico{background:none;color:inherit;padding:0;width:24px;height:24px}
   body:not(.admin) #main{padding:0}
+  .page{padding:32px 20px}
   .feed{height:100dvh}
   .slide{background:transparent}
   .frame{border-radius:28px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
@@ -305,3 +361,5 @@ body.reels #main{padding-bottom:0}
   .page{padding:32px 20px}
   #toast{bottom:24px}
 }
+.field>span.row{display:flex}
+button.share-button{background-image:var(--ring);color:#fff}

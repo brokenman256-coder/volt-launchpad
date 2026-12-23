@@ -140,7 +140,7 @@ export function saveButton(video, cls = 'rail') {
     Object.assign(video, await api('PUT', `/api/videos/${video.id}/save`, { saved: !video.saved }));
     button.classList.toggle('active', video.saved);
     toast(video.saved ? 'Saved' : 'Removed from saved');
-  }) }, icon('bookmark'));
+  }) }, icon('bookmark'), el('small', {}, 'Save'));
   button.classList.toggle('active', video.saved);
   return button;
 }
@@ -212,8 +212,8 @@ export function postCard(video, watcher) {
     likes.textContent = `${topMood(video)} ${video.likes} ${video.likes === 1 ? 'like' : 'likes'} · ${video.dislikes} ${video.dislikes === 1 ? 'dislike' : 'dislikes'}`;
     comments.textContent = Number(commentN.textContent) ? `View all ${commentN.textContent} comments` : 'Add a comment…';
   };
-  const likeB = el('button', { class: 'act like', 'aria-label': 'Like' }, icon('spark'));
-  const dislikeB = el('button', { class: 'act dislike', 'aria-label': 'Dislike' }, icon('dislike'));
+  const likeB = el('button', { class: 'act like', 'aria-label': 'Like' }, icon('spark'), el('small', {}, 'Like'));
+  const dislikeB = el('button', { class: 'act dislike', 'aria-label': 'Dislike' }, icon('dislike'), el('small', {}, 'Dislike'));
   const paint = () => {
     likeB.classList.toggle('active', video.myReaction === 'like');
     dislikeB.classList.toggle('active', video.myReaction === 'dislike');
@@ -266,8 +266,8 @@ export function postCard(video, watcher) {
       video.caption || video.mine ? el('div', { class: 'caption' }, el('strong', {}, video.creator.username), ' ', caption) : null,
       video.kind === 'video' ? el('div', { class: 'muted small' }, `${video.views} views`) : null,
       comments));
-  bar.append(likeB, el('button', { class: 'act', 'aria-label': 'Comments', onclick: openComments }, icon('comment')),
-    el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('share')), dislikeB,
+  bar.append(likeB, el('button', { class: 'act', 'aria-label': 'Comments', onclick: openComments }, icon('comment'), el('small', {}, 'Comment')),
+    el('button', { class: 'act', 'aria-label': 'Share', onclick: act(() => share(video)) }, icon('share'), el('small', {}, 'Share')), dislikeB,
     el('span', { class: 'grow' }), saveButton(video, 'act'));
   paint();
   return node;
@@ -398,77 +398,208 @@ function send(url, method, body, headers, onProgress) {
   });
 }
 
-export function createPage(kind = 'photo') {
+const IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp';
+const VIDEO_TYPES = 'video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov';
+const isVideo = (f) => f.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(f.name);
+
+/** Seconds in a chosen video, or 0 when the browser cannot read it (the server checks again). */
+const secondsOf = (file) => new Promise((done) => {
+  const probe = document.createElement('video');
+  const url = URL.createObjectURL(file);
+  const finish = (n) => { URL.revokeObjectURL(url); done(Number.isFinite(n) ? n : 0); };
+  probe.preload = 'metadata';
+  probe.onloadedmetadata = () => finish(probe.duration);
+  probe.onerror = () => finish(0);
+  setTimeout(() => finish(0), 4000);
+  probe.src = url;
+});
+
+/**
+ * One screen for everything: pick first, and the app works out whether it is a photo post or a video.
+ * Problems are reported the moment a file is picked, and nothing typed is lost if an upload fails.
+ */
+export function createPage(start) {
   const state = app.state();
-  const KINDS = { photo: 'Post', video: 'Video', story: 'Story' };
-  if (!KINDS[kind]) kind = 'photo';
-  const accept = { photo: 'image/png,image/jpeg,image/gif,image/webp', video: 'video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov', story: 'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime' }[kind];
-  const file = el('input', { type: 'file', accept, required: true, multiple: kind === 'photo' });
-  const caption = el('textarea', { rows: 3, maxlength: kind === 'story' ? 200 : 500, placeholder: 'Write a caption… use #tags and @names' });
-  const ai = el('input', { type: 'checkbox' });
-  const price = el('input', { inputmode: 'decimal', placeholder: 'Free' });
+  let files = [], look = 'Original', story = start === 'story', busy = false;
+  const urls = new Map();
+  const urlOf = (f) => urls.get(f) || urls.set(f, URL.createObjectURL(f)).get(f);
+  app.onLeave(() => urls.forEach((u) => URL.revokeObjectURL(u)));
+  const kindNow = () => (story ? 'story' : files.some(isVideo) ? 'video' : 'photo');
+
+  const problem = el('p', { class: 'problem', role: 'alert', hidden: true });
+  const say = (message) => { problem.textContent = message || ''; problem.hidden = !message; if (message) problem.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+
+  async function add(picked) {
+    say('');
+    const list = [...picked];
+    if (!list.length) return;
+    const unknown = list.find((f) => !isVideo(f) && !IMAGE_TYPES.includes(f.type));
+    if (unknown) return say(`"${unknown.name}" cannot be used. Choose a photo (JPG, PNG, GIF, WebP) or a video (MP4, WebM, MOV).`);
+    const next = [...files, ...list];
+    if (next.some(isVideo) && next.length > 1) return say('Choose one video, or up to 10 photos. Not both at once.');
+    if (next.length > 10) return say('A post can hold up to 10 photos.');
+    if (story && next.length > 1) return say('A story takes one photo or video.');
+    const video = next.find(isVideo);
+    if (video) {
+      if (video.size > state.maxUploadMb * 1024 * 1024) return say(`This video is ${Math.ceil(video.size / 1048576)} MB. The limit is ${state.maxUploadMb} MB.`);
+      const limit = story ? Math.min(60, state.maxVideoSeconds) : state.maxVideoSeconds;
+      const seconds = await secondsOf(video);
+      if (seconds > limit + 0.5) return say(`This video is ${Math.round(seconds)} seconds long. ${story ? 'A story' : 'A video'} can be ${limit} seconds at most.`);
+    }
+    files = next;
+    draw();
+  }
+
+  const input = (cls, accept, extra) => el('input', { type: 'file', class: `hidden-file ${cls}`, accept, ...extra, onchange: (e) => { add(e.target.files); e.target.value = ''; } });
+  const gallery = input('pick', `${IMAGE_TYPES},${VIDEO_TYPES}`, { multiple: true });
+  const photoCamera = input('cam-photo', 'image/*', { capture: 'environment' });
+  const videoCamera = input('cam-video', 'video/*', { capture: 'environment' });
+  const more = input('more', IMAGE_TYPES, { multiple: true });
+  const tile = (emoji, title, hint, target, main) => el('button', { type: 'button', class: `tile ${main ? 'main' : ''}`, onclick: () => target.click() },
+    el('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), el('strong', {}, title), el('small', {}, hint));
+
+  const pickStep = el('div', { class: 'drop' },
+    el('img', { src: '/art/empty-feed.svg', alt: '', width: 200 }),
+    el('h2', {}, 'What do you want to share?'),
+    tile('🖼️', 'Choose from your phone', 'Photos or a video', gallery, true),
+    el('div', { class: 'tiles' }, tile('📷', 'Take a photo', 'Open camera', photoCamera), tile('🎥', 'Record video', 'Open camera', videoCamera)),
+    el('p', { class: 'muted small' }, `On a computer you can also drag files here. Videos: up to ${state.maxVideoSeconds} seconds and ${state.maxUploadMb} MB.`));
+
+  const stage = el('div', { class: 'stage-preview' });
+  const strip = el('div', { class: 'thumbs' });
+  const looks = el('div', { class: 'looks' });
+  const where = el('div', { class: 'where' });
+  const caption = el('textarea', { rows: 3, placeholder: 'Say something about it…' });
+  const counter = el('small', { class: 'muted' });
+  const count = () => { counter.textContent = `${caption.value.length}/${caption.maxLength}`; };
+  caption.addEventListener('input', count);
+  const tags = el('div', { class: 'chips' });
+  api('GET', '/api/trends').then(({ tags: list }) => tags.replaceChildren(...list.slice(0, 6).map((t) => el('button', { type: 'button', class: 'chip', onclick: () => {
+    caption.value = `${caption.value.trimEnd()} #${t.tag} `.trimStart().slice(0, caption.maxLength);
+    count(); caption.focus();
+  } }, `#${t.tag}`)))).catch(() => {});
+
+  const choices = [1, 2, 3, 4].map((n) => el('input', { maxlength: 40, placeholder: n > 2 ? `Choice ${n} (you can skip this)` : `Choice ${n}`, 'aria-label': `Poll choice ${n}` }));
+  const price = el('input', { inputmode: 'decimal', placeholder: 'Example: 2.50' });
   const opens = el('input', { type: 'datetime-local' });
-  const filter = el('select', {}, Object.keys(FILTERS).map((f) => el('option', { value: f }, f)));
-  const preview = el('div', { class: 'previews' });
-  const choices = [1, 2, 3, 4].map((n) => el('input', { maxlength: 40, placeholder: `Choice ${n}${n > 2 ? ' (optional)' : ''}`, 'aria-label': `Poll choice ${n}` }));
-  const paint = () => {
-    preview.replaceChildren(...[...file.files].slice(0, 10).map((f) => {
-      const src = URL.createObjectURL(f);
-      const node = f.type.startsWith('video/') ? el('video', { src, muted: true, playsinline: true }) : el('img', { src, alt: 'Selected photo' });
-      if (node.tagName === 'IMG') node.style.filter = FILTERS[filter.value];
-      return node;
-    }));
+  const ai = el('input', { type: 'checkbox' });
+  // An option that is switched off is never sent, even if something was typed in it.
+  const option = (emoji, title, hint, ...body) => {
+    const toggle = el('input', { type: 'checkbox', class: 'switch', 'aria-label': title });
+    const inside = el('div', { class: 'option-body', hidden: true }, body);
+    toggle.addEventListener('change', () => { inside.hidden = !toggle.checked; });
+    const node = el('div', { class: 'option' }, el('label', { class: 'option-head' },
+      el('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), el('span', { class: 'grow' }, el('strong', {}, title), el('small', { class: 'muted' }, hint)), toggle), inside);
+    return { node, toggle };
   };
-  file.addEventListener('change', paint);
-  filter.addEventListener('change', paint);
-  const bar = el('progress', { max: 1, value: 0, hidden: true });
-  const status = el('p', { class: 'muted' });
-  const progress = (p) => { bar.value = p; };
+  const poll = option('📊', 'Add a poll', 'Ask people to choose', choices.map((c) => el('div', { class: 'field' }, c)));
+  const paid = option('💰', 'Sell this post', 'People pay from their wallet to see it', field('Price in dollars', price));
+  const later = option('⏳', 'Open it later', 'Stays sealed until the date you pick', field('Opens on', opens));
+  const extras = el('div', { class: 'options' }, el('h3', {}, 'Extras'), poll.node, paid.node, later.node);
+  const aiRow = el('label', { class: 'option option-head' }, el('span', { class: 'emoji', 'aria-hidden': 'true' }, '🤖'),
+    el('span', { class: 'grow' }, el('strong', {}, 'Made with AI'), el('small', { class: 'muted' }, 'Adds a small AI label')), ai);
+  ai.classList.add('switch');
+  ai.setAttribute('aria-label', 'Made with AI');
+
+  const bar = el('progress', { max: 1, value: 0 });
+  const status = el('strong', {});
+  const percent = el('span', {});
+  const sending = el('div', { class: 'sending', hidden: true, role: 'status' }, el('div', { class: 'row' }, status, el('span', { class: 'grow' }), percent), bar);
+  const progress = (p) => { bar.value = p; percent.textContent = `${Math.round(p * 100)}%`; };
+  const share = el('button', { class: 'share-button' }, 'Share');
+
+  const move = (i) => { [files[i - 1], files[i]] = [files[i], files[i - 1]]; draw(); };
+  const drop = (i) => { files.splice(i, 1); say(''); draw(); };
+
+  function draw() {
+    pickStep.hidden = files.length > 0;
+    editor.hidden = !files.length;
+    if (!files.length) return;
+    const video = isVideo(files[0]);
+    stage.replaceChildren(video ? el('video', { src: urlOf(files[0]), muted: true, loop: true, autoplay: true, playsinline: true, controls: true })
+      : el('img', { src: urlOf(files[0]), alt: 'Your photo' }));
+    if (!video) stage.firstChild.style.filter = FILTERS[look];
+    strip.replaceChildren(...(video ? [] : files.map((f, i) => el('div', { class: 'thumb' }, el('img', { src: urlOf(f), alt: `Photo ${i + 1}` }),
+      el('button', { type: 'button', class: 'x', 'aria-label': `Remove photo ${i + 1}`, onclick: () => drop(i) }, '×'),
+      i ? el('button', { type: 'button', class: 'left', 'aria-label': `Move photo ${i + 1} earlier`, onclick: () => move(i) }, '‹') : null))),
+      !video && !story && files.length < 10 ? el('button', { type: 'button', class: 'thumb add', onclick: () => more.click() }, '+', el('small', {}, 'Add more')) : null);
+    looks.hidden = video || !canFilter || files[0].type === 'image/gif';
+    looks.replaceChildren(...Object.entries(FILTERS).map(([name, css]) => {
+      const sample = el('img', { src: urlOf(files[0]), alt: '' });
+      sample.style.filter = css;
+      return el('button', { type: 'button', class: `look ${name === look ? 'on' : ''}`, onclick: () => { look = name; draw(); } }, sample, el('small', {}, name));
+    }));
+    where.replaceChildren(...[[false, video ? '▶️ Video' : '🖼️ Post', 'Stays on your profile'], [true, '⚡ Story', 'Gone in 24 hours']].map(([value, label, hint]) =>
+      el('button', { type: 'button', class: story === value ? 'on' : '', 'aria-pressed': String(story === value), onclick: async () => {
+        if (value === story) return;
+        if (value && files.length > 1) return say('A story takes one photo or video. Remove the others first.');
+        if (value && isVideo(files[0]) && (await secondsOf(files[0])) > 60.5) return say('A story video can be 60 seconds at most.');
+        story = value; say(''); draw();
+      } }, el('strong', {}, label), el('small', {}, hint))));
+    caption.maxLength = story ? 200 : 500;
+    caption.value = caption.value.slice(0, caption.maxLength);
+    count();
+    extras.hidden = story;
+    share.textContent = story ? 'Share to your story' : 'Share';
+  }
+
   const headers = { 'X-Velt': '1' };
-
-  app.page('Create',
-    el('div', { class: 'segmented' }, Object.entries(KINDS).map(([k, label]) => el('a', { href: `#/upload/${k}`, class: k === kind ? 'on' : '' }, label))),
-    el('form', { class: 'card narrow', onsubmit: act(async () => {
-      const files = [...file.files];
-      if (files.length > 10) throw new Error('A post can hold 10 photos');
-      const first = files[0];
-      const isImage = first.type.startsWith('image/');
-      const prepared = isImage ? await Promise.all(files.map((f) => preparePhoto(f, FILTERS[filter.value]))) : files;
-      const total = prepared.reduce((n, f) => n + f.size, 0);
-      if (total > state.maxUploadMb * 1024 * 1024) throw new Error(`Files can be at most ${state.maxUploadMb} MB`);
-      const filename = isImage && first.type !== 'image/gif' ? 'photo.jpg' : first.name;
-      const { id } = await api('POST', '/api/uploads', { kind, caption: caption.value, isAi: ai.checked, size: total, filename,
-        poll: choices.some((c) => c.value.trim()) ? choices.map((c) => c.value.trim()).filter(Boolean) : undefined,
-        price: price.value.trim() || undefined, opensAt: opens.value ? new Date(opens.value).getTime() : undefined });
-      bar.hidden = false; status.textContent = 'Uploading…';
-      if (kind === 'photo') {
-        for (const [i, blob] of prepared.entries()) await send(`/api/uploads/${id}/photo`, 'PUT', blob, headers, (p) => progress((i + p) / prepared.length));
-        await api('POST', `/api/uploads/${id}/publish`, {});
-      } else {
-        const done = await send(`/api/uploads/${id}/file`, 'PUT', prepared[0], headers, progress);
-        const cf = done.cloudflare;
-        if (cf) {
-          status.textContent = 'Saved. Copying to Cloudflare…'; bar.value = 0;
-          try {
-            if (cf.kind === 'stream') {
-              const form = new FormData(); form.append('file', first);
-              await send(cf.url, 'POST', form, {}, progress);
-            } else await send(cf.url, 'PUT', first, { 'Content-Type': cf.contentType }, progress);
-            await api('POST', `/api/videos/${id}/cloudflare-complete`, {});
-          } catch (err) { toast(`Cloudflare copy failed, playing the local copy. ${err.message}`); }
-        }
+  async function publish() {
+    const kind = kindNow();
+    const first = files[0];
+    const image = !isVideo(first);
+    const options = story ? {} : {
+      poll: poll.toggle.checked ? choices.map((c) => c.value.trim()).filter(Boolean) : undefined,
+      price: paid.toggle.checked ? price.value.trim() : undefined,
+      opensAt: later.toggle.checked ? new Date(opens.value).getTime() : undefined,
+    };
+    if (options.poll && options.poll.length < 2) throw new Error('Write at least two poll choices, or switch the poll off.');
+    if (options.price !== undefined && !(Number(options.price) > 0)) throw new Error('Type a price, or switch "Sell this post" off.');
+    if (options.opensAt !== undefined && !(options.opensAt > Date.now())) throw new Error('Pick a future date, or switch "Open it later" off.');
+    sending.hidden = false; status.textContent = 'Getting ready…'; progress(0);
+    const prepared = image ? await Promise.all(files.map((f) => preparePhoto(f, FILTERS[look]))) : files;
+    const total = prepared.reduce((n, f) => n + f.size, 0);
+    if (total > state.maxUploadMb * 1024 * 1024) throw new Error(`These files are too big. The limit is ${state.maxUploadMb} MB.`);
+    const filename = image && first.type !== 'image/gif' ? 'photo.jpg' : first.name;
+    const { id } = await api('POST', '/api/uploads', { kind, caption: caption.value, isAi: ai.checked, size: total, filename, ...options });
+    status.textContent = 'Uploading…';
+    if (kind === 'photo') {
+      for (const [i, blob] of prepared.entries()) await send(`/api/uploads/${id}/photo`, 'PUT', blob, headers, (p) => progress((i + p) / prepared.length));
+      await api('POST', `/api/uploads/${id}/publish`, {});
+    } else {
+      const done = await send(`/api/uploads/${id}/file`, 'PUT', prepared[0], headers, progress);
+      const cf = done.cloudflare;
+      if (cf) {
+        status.textContent = 'Saved. Copying to Cloudflare…'; progress(0);
+        try {
+          if (cf.kind === 'stream') {
+            const form = new FormData(); form.append('file', first);
+            await send(cf.url, 'POST', form, {}, progress);
+          } else await send(cf.url, 'PUT', first, { 'Content-Type': cf.contentType }, progress);
+          await api('POST', `/api/videos/${id}/cloudflare-complete`, {});
+        } catch (err) { toast(`Cloudflare copy failed, playing the local copy. ${err.message}`); }
       }
-      toast(kind === 'story' ? 'Added to your story' : 'Posted');
-      app.go(kind === 'story' ? '#/' : `#/v/${id}`);
-    }) },
-      field(kind === 'photo' ? 'Photos (up to 10)' : kind === 'video' ? `Video (mp4, webm or mov, up to ${state.maxVideoSeconds} seconds and ${state.maxUploadMb} MB)` : 'Photo or video (up to 60 seconds). Disappears after 24 hours.', file),
-      preview,
-      kind !== 'video' && canFilter ? field('Filter (photos)', filter) : null,
-      field('Caption', caption),
-      kind === 'story' ? null : el('details', {}, el('summary', {}, 'Add a poll (optional)'), choices.map((c) => el('div', { class: 'field' }, c))),
-      kind === 'story' ? null : el('details', {}, el('summary', {}, 'Lock it (optional)'),
-        field('Price in dollars to unlock', price), field('Time capsule: keep sealed until', opens)),
-      el('label', { class: 'check' }, ai, kind === 'video' ? 'AI video (shows a small label)' : 'Made with AI (shows a small label)'),
-      bar, status, el('button', {}, 'Share')));
-}
+    }
+    toast(story ? 'Added to your story' : 'Posted');
+    app.go(story ? '#/' : `#/v/${id}`);
+  }
 
+  const editor = el('form', { class: 'editor', hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    if (busy || !files.length) return;
+    busy = true; share.disabled = true; say('');
+    try { await publish(); } catch (err) { sending.hidden = true; say(err.message); }
+    busy = false; share.disabled = false;
+  } },
+    stage, strip, looks,
+    el('h3', {}, 'Where should it go?'), where,
+    el('label', { class: 'field' }, el('span', { class: 'row' }, 'Caption', el('span', { class: 'grow' }), counter), caption), tags,
+    extras, aiRow, sending,
+    el('div', { class: 'share-bar' }, el('button', { type: 'button', class: 'ghost', onclick: () => { if (!busy) { files = []; say(''); draw(); } } }, 'Start over'), share));
+
+  const root = el('div', { class: 'create' }, problem, pickStep, editor, gallery, photoCamera, videoCamera, more);
+  root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('over'); });
+  root.addEventListener('dragleave', () => root.classList.remove('over'));
+  root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('over'); if (!busy) add(e.dataTransfer.files); });
+  app.page(story ? 'New story' : 'New post', root);
+}

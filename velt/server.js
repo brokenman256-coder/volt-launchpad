@@ -18,6 +18,8 @@ import './src/routes/discover.js';
 import { ensureBot } from './src/routes/admin.js';
 
 const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+  ...Object.fromEntries([180, 192, 512].map((n) => [`/art/icon-${n}.png`, [`art/icon-${n}.png`, 'image/png']])),
   ...Object.fromEntries(['logo', 'empty-feed', 'empty-inbox', 'empty-saved', 'hero'].map((n) => [`/art/${n}.svg`, [`art/${n}.svg`, 'image/svg+xml']])) };
 const CSP = "default-src 'self'; media-src 'self' blob: https:; connect-src 'self' https:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
@@ -38,7 +40,7 @@ async function handle(req, res) {
 
   if (method === 'GET' && STATIC[pathname]) {
     const [file, type] = STATIC[pathname];
-    return sendFile(req, res, path.join(PUBLIC_DIR, file), `${type}; charset=utf-8`, { 'Cache-Control': 'no-cache' });
+    return sendFile(req, res, path.join(PUBLIC_DIR, file), type.startsWith('image/png') ? type : `${type}; charset=utf-8`, { 'Cache-Control': 'no-cache' });
   }
   if (method === 'GET' && pathname === '/admin') {
     const s = readSession(req);

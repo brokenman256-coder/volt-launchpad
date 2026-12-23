@@ -54,6 +54,12 @@ If a creator deletes a locked post, buyers lose it; refund from the admin wallet
 - Photos are redrawn in the browser before upload, which removes camera location data (GIFs and videos are sent as they are).
 - An expired story leaves the site; its file stays on disk.
 
+## Posting, and using it like an app
+
+Press **Create**, pick or take a photo or video, and share: Velt works out which kind it is. Polls, selling and
+"open it later" are switches on the same screen. On a phone, "Add to Home screen" from the browser menu gives Velt its own
+icon; full-screen app mode on Android needs the site to be on HTTPS.
+
 ## For You
 
 The feed puts posts like the ones you enjoy first. It learns only from activity on this site: what you watch and for how long,
