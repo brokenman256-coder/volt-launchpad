@@ -68,6 +68,22 @@ function adForm(ad) {
   el('button', {}, ad ? 'Save changes' : 'Create and start'));
 }
 
+/** One measure over 14 days: single hue, value on hover, total as the headline. */
+function barChart(label, days, values) {
+  const W = 300, H = 110, top = 6, base = H - 16, step = W / values.length, max = Math.max(1, ...values);
+  const readout = el('div', { class: 'muted small' }, `Highest day: ${Math.max(0, ...values)}`);
+  const bars = values.map((v, i) => {
+    const h = v ? Math.max(3, (v / max) * (base - top)) : 0, x = i * step + 1, w = step - 2, r = Math.min(4, h, w / 2);
+    const show = () => { readout.textContent = `${days[i].slice(5)}: ${v}`; };
+    return el('g', { class: 'col', onmouseenter: show, onclick: show },
+      el('rect', { x: i * step, y: 0, width: step, height: base, class: 'hit' }),
+      h ? el('path', { class: 'bar', d: `M${x} ${base}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z` }) : null);
+  });
+  return el('div', { class: 'card chart' }, el('h3', {}, label), el('div', { class: 'big' }, values.reduce((a, b) => a + b, 0)), el('div', { class: 'muted small' }, 'last 14 days'),
+    el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${label} per day, last 14 days` }, el('line', { x1: 0, x2: W, y1: base, y2: base, class: 'axis' }), bars,
+      el('text', { x: 0, y: H - 3, class: 'lbl' }, days[0].slice(5)), el('text', { x: W, y: H - 3, class: 'lbl', 'text-anchor': 'end' }, days.at(-1).slice(5))), readout);
+}
+
 const views = {
   async ads() {
     const d = await api('GET', '/api/admin/ads');
@@ -108,6 +124,10 @@ const views = {
       el('div', { class: 'row wrap' }, d.words.map((w) => btn(`${w} ✕`, () => words(w, true), 'ghost'))),
       el('h3', {}, 'Your plugins'),
       d.plugins.length ? table(['File', 'Name', 'State'], d.plugins.map((p) => [p.file, p.name, p.error || 'running'])) : el('p', { class: 'muted' }, 'None. Add .js files to the velt/plugins folder and restart.'),
+      d.browserErrors.length ? [el('h3', {}, 'Errors seen in browsers'), table(['Last seen', 'Screen', 'Message', 'Times'], d.browserErrors.map((e) => [when(e.at), e.where, e.message, e.times]))] : null,
+      el('p', {}, btn('Download debug report', async () => {
+        el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })), download: 'velt-debug-report.json' }).click();
+      }, 'ghost')),
       d.errors.length ? [el('h3', {}, 'Recent errors'), table(['When', 'Where', 'Message'], d.errors.map((e) => [when(e.at), e.where, e.message]))] : null);
   },
 
@@ -150,9 +170,12 @@ const views = {
     show('Overview',
       o.proxyWarning ? el('div', { class: 'card warn' }, el('strong', {}, 'Velt is behind a proxy or tunnel but does not trust it. '), 'All visitors look like one IP, so the security bot will ban real people. Stop Velt, set VELT_TRUST_PROXY=1 and start it again.') : null,
       o.cloudflare ? null : el('div', { class: 'card warn' }, el('strong', {}, 'Cloudflare not connected. '), 'Videos are stored and played from this computer. ', el('a', { href: '#cloudflare' }, 'Set it up')),
+      el('div', { class: 'charts' }, [['New accounts', 'signups'], ['Counted views', 'views'], ['New posts', 'posts'], ['Minutes in the app', 'minutes']].map(([label, key]) => barChart(label, o.daily.days, o.daily[key]))),
       el('div', { class: 'cards' }, tile('Users', o.users, '#users'), tile('Posts & stories', o.videos, '#videos'), tile('Comments', o.comments, '#comments'), tile('Messages', o.messages, '#overview'),
         tile('Open reports', o.openReports, '#reports'), tile('Review requests', o.openReviews, '#reviews'), tile('Pending payouts', o.pendingPayouts, '#payouts'),
-        tile('Available balances', usd(o.totalAvailable), '#users'), tile('Locked balances', usd(o.totalLocked), '#payouts')));
+        tile('Available balances', usd(o.totalAvailable), '#users'), tile('Locked balances', usd(o.totalLocked), '#payouts')),
+      el('details', {}, el('summary', {}, 'Show the chart numbers as a table'),
+        table(['Day', 'New accounts', 'Views', 'Posts', 'Minutes'], o.daily.days.map((d, i) => [d, o.daily.signups[i], o.daily.views[i], o.daily.posts[i], o.daily.minutes[i]]))));
   },
 
   async users(id, q = '') {

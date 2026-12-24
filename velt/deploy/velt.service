@@ -1,0 +1,21 @@
+[Unit]
+Description=Velt
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=velt
+WorkingDirectory=/opt/velt/velt
+Environment=HOST=127.0.0.1 PORT=3000 VELT_DATA=/var/lib/velt VELT_TRUST_PROXY=1 VELT_SUPERVISED=1
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+# The program folder is read-only to Velt; only the data folder can be written.
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/velt
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

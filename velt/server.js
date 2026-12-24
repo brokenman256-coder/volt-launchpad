@@ -114,6 +114,11 @@ export const server = http.createServer((req, res) => {
   });
 });
 
+// A crash is written down, then the process ends so the supervisor starts a clean one.
+for (const event of ['uncaughtException', 'unhandledRejection']) {
+  process.on(event, (err) => { recordError(event, err); console.error(err); process.exit(1); });
+}
+
 ensureBot();
 startBackupTimer();
 startMonitor();

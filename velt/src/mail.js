@@ -28,9 +28,19 @@ export function gmail(value) {
   return `${local}@gmail.com`;
 }
 
-export async function sendMail(to, subject, body, config = mailConfig()) {
-  const socket = TEST_PORT ? net.connect(TEST_PORT, '127.0.0.1') : tls.connect({ host: 'smtp.gmail.com', port: 465, servername: 'smtp.gmail.com' });
-  socket.setTimeout(15_000, () => socket.destroy(new Error('the mail server did not answer')));
+const HOST = 'smtp.gmail.com';
+let working = 465;
+/** Port 465 first; many cloud hosts block it, so 587 with STARTTLS second. */
+function reach(port) {
+  return new Promise((ok, no) => {
+    const socket = TEST_PORT ? net.connect(TEST_PORT, '127.0.0.1') : port === 465 ? tls.connect({ host: HOST, port, servername: HOST }) : net.connect(port, HOST);
+    socket.setTimeout(8_000, () => socket.destroy(new Error(`no answer on port ${port}`)));
+    socket.once(!TEST_PORT && port === 465 ? 'secureConnect' : 'connect', () => ok(socket));
+    socket.once('error', no);
+  });
+}
+
+function talk(socket) {
   let buffer = '', waiting = null, broken = null;
   const settle = () => {
     if (!waiting) return;
@@ -45,9 +55,26 @@ export async function sendMail(to, subject, body, config = mailConfig()) {
     const code = await new Promise((ok, no) => { waiting = { ok, no }; settle(); });
     if (code !== expect) throw new Error(code === 535 ? 'Gmail refused the address or app password' : `the mail server answered ${code}`);
   };
+  return { say, socket };
+}
+
+export async function sendMail(to, subject, body, config = mailConfig()) {
+  // The port that worked last time goes first, so a blocked one is only waited for once.
+  let port = working;
+  let socket = await reach(port).catch(() => null);
+  if (!socket) socket = await reach(port = port === 465 ? 587 : 465).catch(() => { throw new Error('cannot reach Gmail: this host blocks mail ports 465 and 587'); });
+  working = port;
+  let { say } = talk(socket);
   try {
     await say(null, 220);
     await say('EHLO velt.local', 250);
+    if (port === 587 && !TEST_PORT) {
+      await say('STARTTLS', 220);
+      socket.removeAllListeners('data');
+      socket = tls.connect({ socket, servername: HOST });
+      ({ say } = talk(socket)); // nothing is sent until the encrypted link is up
+      await say('EHLO velt.local', 250);
+    }
     await say(`AUTH PLAIN ${Buffer.from(`\0${config.address}\0${config.appPassword}`).toString('base64')}`, 235);
     await say(`MAIL FROM:<${config.address}>`, 250);
     await say(`RCPT TO:<${to}>`, 250);

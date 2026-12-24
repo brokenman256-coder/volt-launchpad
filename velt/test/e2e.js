@@ -739,6 +739,16 @@ async function main() {
   await admin.put('/api/admin/mail', { remove: true });
   check('turned off, login works as before', (await client('10.4.0.5').post('/api/login', { username: 'gita', password: 'password-123' })).data.ok === true);
 
+  section('Self-checks and browser error reports');
+  const health = (await admin.post('/api/admin/monitor/run', {})).data;
+  check('the server visits its own pages', health.checks.find((c) => c.name === 'Pages answer')?.ok === true, health.checks);
+  check('a browser can report a broken screen', (await client('10.3.0.1').post('/api/client-error', { where: '#/x', message: 'boom in screen' })).status === 200);
+  await client('10.3.0.2').post('/api/client-error', { where: '#/x', message: 'boom in screen' });
+  const seen = (await admin.get('/api/admin/monitor')).data;
+  check('reports are grouped and do not fail health', seen.browserErrors[0].times === 2 && seen.checks.find((c) => c.name === 'Recent errors').ok, seen.browserErrors);
+  const chart = (await admin.get('/api/admin/overview')).data.daily;
+  check('overview charts have 14 days of real numbers', chart.days.length === 14 && chart.signups.at(-1) > 0 && chart.views.length === 14, chart);
+
   check('no server errors logged', !/TypeError|ReferenceError|SqliteError|Something went wrong| at .*\.js:\d/.test(serverLog), serverLog.slice(-1500));
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

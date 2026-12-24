@@ -78,6 +78,12 @@ Ad blockers may hide them for some people.
 **Security** in the menu: change password, two-step login with an authenticator app (turn this on for your admin account),
 backup codes, logged-in devices, and account deletion. Deleted content can still exist in older backups.
 
+## Self-checks and hosting
+
+The monitor visits the site's own pages, rebuilds a damaged database index, keeps errors in `data/errors.log`, lists
+errors seen in people's browsers, and offers a debug report to download. `start.bat` and the server service start Velt
+again if it stops. It does not rewrite its own code. To put it online, see `deploy/HOSTING.md`.
+
 ## Gmail sign-in (Yes or No, no codes)
 
 Admin → gmail: enter a Gmail address, an app password (Google Account → Security → App passwords, needs 2-Step

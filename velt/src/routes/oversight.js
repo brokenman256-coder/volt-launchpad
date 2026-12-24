@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import { route } from '../http.js';
 import { get, all, run, tx, now } from '../db.js';
 import { fail, text, reasonText, int, userById, publicUser } from '../util.js';
-import { sessionHash } from '../auth.js';
+import { sessionHash, clientIp } from '../auth.js';
+import { recordBrowserError } from '../errorlog.js';
 import { rateLimit } from '../security.js';
 import { notify, audit } from '../notify.js';
 import { checkCode } from '../totp.js';
@@ -105,7 +106,12 @@ route('POST', '/api/admin/users/:id/records', A, ({ req, user, params, body }) =
 /* ---------- the monitor ---------- */
 const monitorView = () => ({ ...lastRun(), flags: flags(), words: all('SELECT word FROM watch_words ORDER BY word').map((w) => w.word), plugins: plugins.map((p) => ({ file: p.file, name: p.name, error: p.error })) });
 route('GET', '/api/admin/monitor', A, () => monitorView());
-route('POST', '/api/admin/monitor/run', A, () => { runMonitor(); return monitorView(); });
+route('POST', '/api/admin/monitor/run', A, async () => { await runMonitor(); return monitorView(); });
+route('POST', '/api/client-error', {}, ({ req, body }) => {
+  rateLimit('clienterr', clientIp(req), 60_000);
+  recordBrowserError(body.where, body.message);
+  return { ok: true };
+});
 route('POST', '/api/admin/flags/:id/dismiss', A, ({ user, params }) => {
   run('UPDATE flags SET dismissed_at=? WHERE id=?', now(), int(params.id));
   audit({ adminId: user.id, action: 'flag_dismissed', targetId: int(params.id) });

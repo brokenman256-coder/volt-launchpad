@@ -10,12 +10,9 @@ import { setting } from './settings.js';
 import { notify } from './notify.js';
 import { createBackup, newestBackupAt } from './backup.js';
 import { plugins } from './plugins.js';
-
-const errors = [];
-export function recordError(where, err) {
-  errors.unshift({ at: now(), where, message: String(err?.message || err).slice(0, 300) });
-  errors.length = Math.min(errors.length, 50);
-}
+import { errors, browserErrors, recordError } from './errorlog.js';
+import { PORT, HOST } from './config.js';
+export { recordError };
 
 // A fingerprint of the program as it was started, to notice files changing underneath it.
 function fingerprint() {
@@ -50,7 +47,9 @@ function checkAuditChain() {
 function health() {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
-  const integrity = db.prepare('PRAGMA quick_check').get();
+  let integrity = db.prepare('PRAGMA quick_check').get();
+  // A damaged index can be rebuilt from the rows without losing anything.
+  if (Object.values(integrity)[0] !== 'ok') { db.exec('REINDEX'); integrity = db.prepare('PRAGMA quick_check').get(); }
   add('Database', Object.values(integrity)[0] === 'ok', Object.values(integrity)[0]);
   const negative = get("SELECT COUNT(*) n FROM (SELECT SUM(amount_cents) s FROM ledger GROUP BY user_id, bucket HAVING s<0)").n;
   const locked = get("SELECT COALESCE(SUM(amount_cents),0) n FROM ledger WHERE bucket='locked'").n;
@@ -111,11 +110,30 @@ function scan() {
   return added;
 }
 
-let last = null;
-export function runMonitor() {
+/** Visits the site the way a browser would. */
+async function selfTest() {
+  const base = `http://${['0.0.0.0', '::'].includes(HOST) ? '127.0.0.1' : HOST}:${PORT}`;
+  const failed = [];
+  for (const page of ['/', '/app.js', '/styles.css', '/api/bootstrap', '/api/feed']) {
+    try {
+      const r = await fetch(base + page, { signal: AbortSignal.timeout(8000) });
+      await r.arrayBuffer();
+      if (r.status >= 500 && !(r.status === 503 && setting('maintenance_mode'))) failed.push(`${page} answered ${r.status}`);
+    } catch (err) { failed.push(`${page}: ${err.message}`); }
+  }
+  return failed;
+}
+
+let last = null, failures = 0, running = false;
+export async function runMonitor() {
   const repairs = repair();
   const added = scan();
+  const failed = await selfTest();
   const checks = health();
+  checks.push({ name: 'Pages answer', ok: !failed.length, detail: failed.join('; ') || 'All answer' });
+  failures = failed.length ? failures + 1 : 0;
+  // Under a supervisor (see deploy/ and start.bat) a stuck server is restarted cleanly.
+  if (failures >= 3 && process.env.VELT_SUPERVISED) { recordError('monitor', `Restarting after failed self-tests: ${failed.join('; ')}`); process.exit(1); }
   const problems = checks.filter((c) => !c.ok);
   const fresh = problems.filter((c) => !last?.checks.some((x) => !x.ok && x.name === c.name));
   if (added || fresh.length) {
@@ -124,12 +142,14 @@ export function runMonitor() {
   last = { at: now(), checks, repairs, added };
   return last;
 }
-export const lastRun = () => ({ ...(last || { at: null, checks: [], repairs: [], added: 0 }), errors });
+export const lastRun = () => ({ ...(last || { at: null, checks: [], repairs: [], added: 0 }), errors, browserErrors });
 
 export function startMonitor() {
   setInterval(() => {
     if (!last || now() - last.at >= setting('monitor_minutes') * 60_000) {
-      try { runMonitor(); } catch (err) { recordError('monitor', err); console.error('Monitor failed', err); }
+      if (running) return;
+      running = true;
+      runMonitor().catch((err) => { recordError('monitor', err); console.error('Monitor failed', err); }).finally(() => { running = false; });
     }
   }, 60_000).unref();
 }

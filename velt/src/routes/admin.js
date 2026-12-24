@@ -20,7 +20,21 @@ const n = (sql) => get(sql).n;
 const adminUser = (u) => ({ ...publicUser(u), role: u.role, banned: !!u.banned_at, createdAt: u.created_at, signupIp: u.signup_ip, followers: followerCount(u.id), twoFactor: !!u.totp_secret, email: u.email, mutedUntil: u.muted_until > Date.now() ? u.muted_until : null, ...balances(u.id) });
 const targetUser = (params) => userById(int(params.id)) || fail(404, 'User not found');
 
+/** The last 14 days, one number per day, days with nothing included. */
+function daily() {
+  const days = Array.from({ length: 14 }, (_, i) => new Date(now() - (13 - i) * 86400_000).toISOString().slice(0, 10));
+  const series = (sql) => { const found = new Map(all(sql, days[0]).map((r) => [r.d, r.n])); return days.map((d) => found.get(d) || 0); };
+  return {
+    days,
+    signups: series("SELECT date(created_at/1000,'unixepoch') d, COUNT(*) n FROM users WHERE is_bot=0 AND date(created_at/1000,'unixepoch')>=? GROUP BY d"),
+    views: series('SELECT day d, COUNT(*) n FROM views WHERE day>=? GROUP BY day'),
+    posts: series("SELECT date(created_at/1000,'unixepoch') d, COUNT(*) n FROM videos WHERE status='active' AND date(created_at/1000,'unixepoch')>=? GROUP BY d"),
+    minutes: series('SELECT day d, ROUND(SUM(seconds)/60.0) n FROM screen_time WHERE day>=? GROUP BY day'),
+  };
+}
+
 route('GET', '/api/admin/overview', A, ({ req }) => ({
+  daily: daily(),
   // Behind a tunnel without this setting, every visitor looks like one IP and the signup rule bans real people.
   proxyWarning: !TRUST_PROXY && !!(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip']),
   users: n('SELECT COUNT(*) n FROM users'), videos: n("SELECT COUNT(*) n FROM videos WHERE status IN ('active','hidden')"),

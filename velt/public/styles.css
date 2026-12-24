@@ -374,3 +374,29 @@ button.share-button{background-image:var(--ring);color:#fff}
 .maker{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:14px}.maker .tiles button{flex:1}
 .admin input[type=number]{max-width:160px}.admin .field input[type=number]{max-width:none}
 dialog input[type=checkbox]{width:22px;height:22px}
+
+/* ---------- motion, depth and first-screen layout ---------- */
+.page{animation:rise .28s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.post,.card{transition:transform .18s ease,box-shadow .18s ease}
+a.card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(109,71,232,.18)}
+.grid a{border-radius:14px;transition:transform .18s ease}.grid a:hover{transform:scale(1.02)}
+button:not(.rail):not(.arrow):not(.half):active,.button:active{transform:scale(.96)}
+.page h1{letter-spacing:-.5px}
+.page>h1:first-child::after{content:"";display:block;width:44px;height:4px;margin-top:6px;border-radius:4px;background:var(--ring)}
+.card h3{letter-spacing:.2px}
+.auth{padding-bottom:28px}
+.auth .hero{width:min(230px,64vw);margin-top:-2vh}
+.auth h1{font-size:18px;margin:4px 0 12px}
+#main>p.muted.pad:only-child{text-align:center;padding-top:40vh;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media(min-width:900px){
+  .auth{max-width:860px;display:grid;grid-template-columns:1.15fr 1fr;column-gap:48px;align-items:center;align-content:center;min-height:86dvh}
+  .auth>.hero{grid-column:1;grid-row:1/span 6;width:100%;max-width:440px;margin:0}
+  .auth>*:not(.hero){grid-column:2}
+  .auth:not(:has(.hero)){display:block;max-width:380px}
+}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin:12px 0}
+.charts .card{margin:0}
+.chart .hit{fill:transparent}.chart .col:hover .hit{fill:var(--soft)}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}}

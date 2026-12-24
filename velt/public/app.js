@@ -739,6 +739,11 @@ async function draw() {
 
 // Screen time: a small ping while the app is on screen.
 setInterval(() => { if (state.me && !state.appealOnly && !document.hidden) api('POST', '/api/heartbeat', {}).catch(() => {}); }, 30_000);
+// Tell the server when a screen breaks, so it shows under Admin → monitor.
+let reports = 0;
+const reportError = (message) => { if (reports++ < 5) api('POST', '/api/client-error', { where: location.hash || '/', message }).catch(() => {}); };
+addEventListener('error', (e) => reportError(e.message));
+addEventListener('unhandledrejection', (e) => { if (!e.reason?.status) reportError(e.reason?.message || String(e.reason)); });
 posts.setup({ state: () => state, needLogin, avatar, userLink, report, comments, go, page, onLeave: (fn) => cleanup.push(fn), afterStory: () => { if ((location.hash || '#/') === '#/') render(); } });
 addEventListener('hashchange', render);
 // Tapping the tab you are already on reloads it.
