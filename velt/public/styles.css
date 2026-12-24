@@ -400,3 +400,23 @@ button:not(.rail):not(.arrow):not(.half):active,.button:active{transform:scale(.
 .charts .card{margin:0}
 .chart .hit{fill:transparent}.chart .col:hover .hit{fill:var(--soft)}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}}
+
+/* ---------- aurora, glass and depth ---------- */
+#aurora{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;filter:blur(2px)}
+body.aurora{background:transparent;background-image:none}
+html:has(body.aurora){background:var(--bg)}
+html:has(body.aurora) body{background:transparent}
+#topbar,#nav,.auth .card,.card,.post,dialog{background:color-mix(in srgb,var(--surface) 74%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4)}
+body.reels #topbar{background:linear-gradient(rgba(0,0,0,.55),transparent);backdrop-filter:none;-webkit-backdrop-filter:none}
+.card,.post{border-color:color-mix(in srgb,#fff 45%,var(--line))}
+@media(prefers-color-scheme:dark){.card,.post{border-color:color-mix(in srgb,#fff 9%,transparent)}}
+.spark-bit{position:fixed;z-index:30;width:9px;height:9px;border-radius:2px 8px;pointer-events:none}
+.grid a,a.card,.charts .card,.auth .hero{will-change:auto;transform-style:preserve-3d}
+.auth>button,.auth .card button:not(.ghost){background-size:200% 100%;animation:sheen 6s ease-in-out infinite}
+@keyframes sheen{50%{background-position:100% 0}}
+.chart .bar{transform-box:fill-box;transform-origin:bottom;animation:grow .7s cubic-bezier(.2,.9,.3,1.2) both}
+.chart .col:nth-of-type(3n) .bar{animation-delay:.08s}.chart .col:nth-of-type(3n+1) .bar{animation-delay:.16s}
+@keyframes grow{from{transform:scaleY(0)}}
+@supports (animation-timeline:view()){.post{animation:reveal both;animation-timeline:view();animation-range:entry 0% entry 22%}}
+@keyframes reveal{from{opacity:.25;translate:0 36px;scale:.97}}
+@media(prefers-reduced-motion:reduce){.post{animation:none}}

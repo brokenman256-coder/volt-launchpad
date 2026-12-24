@@ -1,5 +1,6 @@
 import { el, api, toast, act, usd, when, field, table, ask, graphs, icon, rich, ago, art } from './ui.js';
 import * as posts from './posts.js';
+import * as fx from './fx.js';
 
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
@@ -26,6 +27,16 @@ function connect() {
   events = new EventSource('/api/events');
   events.addEventListener('message', (e) => { const d = JSON.parse(e.data); liveHandler?.('message', d); refresh().catch(() => {}); });
   events.addEventListener('notification', (e) => { const d = JSON.parse(e.data); liveHandler?.('notification', d); toast(d.text); refresh().catch(() => {}); });
+}
+
+// Cloudflare's free Quick Tunnel cannot carry live events, so ask every few seconds there instead.
+if (location.hostname.endsWith('.trycloudflare.com')) {
+  setInterval(async () => {
+    if (!state.me || state.appealOnly || document.hidden) return;
+    await refresh().catch(() => {});
+    const chat = /^#\/chat\/([^/]+)/.exec(location.hash)?.[1];
+    if (chat && state.unreadMessages) liveHandler?.('message', { with: decodeURIComponent(chat).toLowerCase() });
+  }, 6000);
 }
 
 function links() {
@@ -746,6 +757,7 @@ addEventListener('error', (e) => reportError(e.message));
 addEventListener('unhandledrejection', (e) => { if (!e.reason?.status) reportError(e.reason?.message || String(e.reason)); });
 posts.setup({ state: () => state, needLogin, avatar, userLink, report, comments, go, page, onLeave: (fn) => cleanup.push(fn), afterStory: () => { if ((location.hash || '#/') === '#/') render(); } });
 addEventListener('hashchange', render);
+fx.start();
 // Tapping the tab you are already on reloads it.
 for (const bar of [nav, topbar]) bar.addEventListener('click', (e) => { if (e.target.closest('a')?.getAttribute('href') === (location.hash || '#/')) render(); });
 render();

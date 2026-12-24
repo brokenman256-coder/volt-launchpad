@@ -1,3 +1,4 @@
+import { sparks } from './fx.js';
 // Home posts, photo carousels, stories, sharing and the create screen.
 import { el, api, toast, act, field, ask, icon, rich, ago } from './ui.js';
 import { STYLE_NAMES, canAnimate, makePicture, makeVideo } from './maker.js';
@@ -182,6 +183,8 @@ export function tapZone(node, onTap, onDouble) {
       timer = null;
       const burst = el('span', { class: 'burst' }, icon('spark'));
       node.parentElement.append(burst);
+      const box = node.getBoundingClientRect();
+      sparks(box.left + box.width / 2, box.top + box.height / 2);
       setTimeout(() => burst.remove(), 800);
       onDouble();
     } else timer = setTimeout(() => { timer = null; onTap?.(); }, 250);

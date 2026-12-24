@@ -22,7 +22,7 @@ import './src/routes/email.js';
 import { startMonitor, recordError } from './src/monitor.js';
 import { ensureBot } from './src/routes/admin.js';
 
-const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/maker.js': ['maker.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
+const STATIC = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/ui.js': ['ui.js', 'text/javascript'], '/posts.js': ['posts.js', 'text/javascript'], '/maker.js': ['maker.js', 'text/javascript'], '/fx.js': ['fx.js', 'text/javascript'], '/admin.js': ['admin.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   ...Object.fromEntries([180, 192, 512].map((n) => [`/art/icon-${n}.png`, [`art/icon-${n}.png`, 'image/png']])),
   ...Object.fromEntries(['logo', 'empty-feed', 'empty-inbox', 'empty-saved', 'hero'].map((n) => [`/art/${n}.svg`, [`art/${n}.svg`, 'image/svg+xml']])) };

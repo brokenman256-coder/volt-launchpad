@@ -114,7 +114,7 @@ function scan() {
 async function selfTest() {
   const base = `http://${['0.0.0.0', '::'].includes(HOST) ? '127.0.0.1' : HOST}:${PORT}`;
   const failed = [];
-  for (const page of ['/', '/app.js', '/styles.css', '/api/bootstrap', '/api/feed']) {
+  for (const page of ['/', '/app.js', '/fx.js', '/styles.css', '/api/bootstrap', '/api/feed']) {
     try {
       const r = await fetch(base + page, { signal: AbortSignal.timeout(8000) });
       await r.arrayBuffer();
